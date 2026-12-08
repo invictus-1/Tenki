@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Tenki",
+  "version": "0.4.0",
+  "identifier": "app.tenki.weather",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1430",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Tenki",
+        "width": 1100,
+        "height": 780,
+        "minWidth": 360,
+        "minHeight": 560,
+        "visible": false,
+        "decorations": false,
+        "backgroundColor": "#05070b"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://api.open-meteo.com https://geocoding-api.open-meteo.com"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "shortDescription": "Weather forecasts blended from many models",
+    "longDescription": "Tenki blends up to ten forecast models from Open-Meteo into one forecast and shows how closely they agree. English, Japanese and Chinese.",
+    "windows": { "nsis": { "installMode": "currentUser" } }
+  }
+}

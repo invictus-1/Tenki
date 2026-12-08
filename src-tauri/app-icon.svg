@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="1024" height="1024">
+  <!-- Horizon: a sun rising under two arcs, over a horizon line. -->
+  <rect width="96" height="96" rx="22" fill="#05070b"/>
+  <path d="M14 62A34 34 0 0 1 82 62" fill="none" stroke="#2f6fd6" stroke-width="5" stroke-linecap="round"/>
+  <path d="M24 62A24 24 0 0 1 72 62" fill="none" stroke="#4d94ff" stroke-width="5" stroke-linecap="round"/>
+  <path d="M34 62A14 14 0 0 1 62 62Z" fill="#ffc247"/>
+  <path d="M12 72H84" stroke="#e8eef8" stroke-width="5" stroke-linecap="round"/>
+</svg>

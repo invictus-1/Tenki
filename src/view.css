@@ -1,0 +1,42 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Copyright (c) 2026 invictus-1. Additional terms under section 7: see ADDITIONAL-TERMS.md */
+
+/* The view out of the window: sky, landscape, mist, weather, then a scrim so words stay readable. */
+#view { position: fixed; inset: 0; overflow: hidden; pointer-events: none; background: var(--bg); }
+#view[hidden] { display: none; }
+#view > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+.v-land { will-change: transform; transform-origin: 60% 50%; }
+.v-land > svg { position: absolute; overflow: visible; }
+.v-live { will-change: transform; }
+.v-mist { opacity: 0; --mist: #ccc; background: linear-gradient(color-mix(in srgb, var(--mist) 40%, transparent), var(--mist) var(--hor), color-mix(in srgb, var(--mist) 82%, transparent)); }
+#view[data-look="1"] canvas { image-rendering: pixelated; }
+#view[data-look="2"]::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(#0000 0 2px, #0003 2px 4px), radial-gradient(#0000 55%, #000a); }
+.lit { opacity: var(--lit); }
+.dayonly { opacity: var(--day); }
+.fair { opacity: var(--fair); }
+.thumb .lit { opacity: var(--lit); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .v-live .bob { animation: v-bob 5s ease-in-out infinite alternate; }
+  .v-live .bob:nth-child(2n) { animation-duration: 6.4s; animation-delay: -2s; }
+  .v-live .beam { transform-origin: 1248px 194px; animation: v-beam 9s linear infinite; }
+  .v-live .blink { animation: v-blink 2.4s steps(2, jump-none) infinite; }
+  .v-live .ping path { animation: v-blink 3s ease-in-out infinite; }
+  .v-live .mill { animation: v-turn 16s linear infinite; }
+  .v-live .smoke { animation: v-smoke 5s ease-in-out infinite alternate; transform-origin: 1275px 384px; }
+  .v-live .flame { transform-origin: 0 4px; animation: v-flame .9s ease-in-out infinite alternate; }
+  .v-live .flame--b { animation-duration: .62s; }
+}
+@keyframes v-bob { from { transform: translateY(-2px) rotate(-.4deg); } to { transform: translateY(4px) rotate(.4deg); } }
+@keyframes v-beam { 0% { transform: scaleX(1); opacity: .9; } 25% { transform: scaleX(0); opacity: .2; } 50% { transform: scaleX(-1); opacity: .9; } 75% { transform: scaleX(0); opacity: .2; } 100% { transform: scaleX(1); opacity: .9; } }
+@keyframes v-blink { from { opacity: 1; } to { opacity: .15; } }
+@keyframes v-turn { to { transform: rotate(360deg); } }
+@keyframes v-smoke { from { transform: skewX(-6deg); } to { transform: skewX(8deg) scaleY(1.1); } }
+@keyframes v-flame { from { transform: scale(1, .94) skewX(-3deg); } to { transform: scale(.94, 1.08) skewX(4deg); } }
+
+/* Words straight on the view. They are light over a dark sky and dark over a pale one; the scrim helps both. */
+:root { --on: var(--ink); --on-muted: var(--ink); --scrim: var(--bg); --halo: 0 1px 14px color-mix(in srgb, var(--bg) 80%, transparent), 0 0 3px color-mix(in srgb, var(--bg) 60%, transparent); }
+:root[data-theme="daybreak"]:not(.no-view) { --on: #fff; --on-muted: #f2f8ff; --scrim: #0a3f8c; --halo: 0 1px 14px #0a3f8cb0, 0 0 3px #0a3f8c90; }
+:root[data-theme="daybreak"]:not(.no-view) :is(.hero, .pill:not([aria-current], :hover)) { --cloud: #e2ecf8; --sun: #ffd24a; --rain: #a5dcff; --snow: #fff; --storm: #d9c8ff; }
+.v-scrim { background: linear-gradient(90deg, color-mix(in srgb, var(--scrim) 58%, transparent), color-mix(in srgb, var(--scrim) 26%, transparent) 32%, transparent 58%), linear-gradient(color-mix(in srgb, var(--scrim) 46%, transparent), transparent 92px); }
+.v-veil { background: var(--bg); opacity: var(--veil, 0); }

@@ -1,0 +1,19 @@
+<!-- @dsCard group="Controls" height=120 -->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;500;600&family=Saira:wght@300;500;600&display=swap"><style>body{padding:16px}</style></head>
+<body class="tk-root">
+<div class="tk-seg" role="group" aria-label="Language">
+  <button aria-pressed="true" data-lang="en">English</button>
+  <button aria-pressed="false" data-lang="ja" lang="ja">日本語</button>
+  <button aria-pressed="false" data-lang="zh-Hans" lang="zh-Hans">中文</button>
+</div>
+<p id="sample" class="heading" style="margin:16px 0 0">Light rain · feels like 16°</p>
+<script>
+var copy = { en: 'Light rain · feels like 16°', ja: '小雨 · 体感 16°', 'zh-Hans': '小雨 · 体感 16°' };
+document.querySelector('.tk-seg').addEventListener('click', function (e) {
+  var b = e.target.closest('button'); if (!b) return;
+  this.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+  var s = document.getElementById('sample'); s.lang = b.dataset.lang; s.textContent = copy[b.dataset.lang];
+});
+</script>
+</body></html>

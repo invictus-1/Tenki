@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 invictus-1. Additional terms under section 7: see ADDITIONAL-TERMS.md
+
+//! Tenki's native shell. The forecast engine and interface live in the web view (`src/`).
+//! On Windows this side adds the taskbar tray widget: an icon that shows the temperature, opens the app
+//! on click, and keeps Tenki running when the window is closed. On Android it only provides location.
+
+#[cfg(desktop)]
+mod tray {
+    use tauri::{
+        image::Image,
+        menu::{Menu, MenuItem},
+        tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+        AppHandle, Emitter, Manager, Wry,
+    };
+
+    /// The tray menu's entries, kept so they can follow the app's language.
+    pub struct Entries(MenuItem<Wry>, MenuItem<Wry>);
+
+    /// Bring the main window back from the tray.
+    pub fn show(app: &AppHandle) {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+            super::web_visible(&w, true);
+        }
+    }
+
+    /// What a second launch asks of the copy that is already running.
+    pub fn second(app: &AppHandle, args: &[String]) {
+        let has = |flag: &str| args.iter().any(|a| a == flag);
+        if has("--quit") {
+            app.exit(0);
+        } else if !has("--tray") {
+            show(app);
+            if has("--settings") {
+                let _ = app.emit("open-settings", ());
+            }
+        }
+    }
+
+    /// Whether this copy was started with `--settings`. The page asks once it is ready.
+    #[tauri::command]
+    pub fn wants_settings() -> bool {
+        std::env::args().any(|a| a == "--settings")
+    }
+
+    pub fn setup(app: &tauri::App) -> tauri::Result<()> {
+        let open = MenuItem::with_id(app, "open", "Open Tenki", true, None::<&str>)?;
+        let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+        let menu = Menu::with_items(app, &[&open, &quit])?;
+        let mut tray = TrayIconBuilder::with_id("main")
+            .tooltip("Tenki")
+            .menu(&menu)
+            .show_menu_on_left_click(false)
+            .on_menu_event(|app, event| match event.id.as_ref() {
+                "open" => show(app),
+                "quit" => app.exit(0),
+                _ => {}
+            })
+            .on_tray_icon_event(|tray, event| {
+                if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                    show(tray.app_handle());
+                }
+            });
+        if let Some(icon) = app.default_window_icon() {
+            tray = tray.icon(icon.clone());
+        }
+        tray.build(app)?;
+        app.manage(Entries(open, quit));
+
+        // `--quit` asks a running copy to close (Tenki Setup uses it before replacing the exe).
+        // If this is the only copy, there is nothing to close.
+        if std::env::args().any(|a| a == "--quit") {
+            app.handle().exit(0);
+            return Ok(());
+        }
+        // Started by Windows at sign-in (`--tray`): stay in the tray. Started by hand: open the window.
+        if !std::env::args().any(|a| a == "--tray") {
+            show(app.handle());
+        } else if let Some(w) = app.get_webview_window("main") {
+            // A window that was never shown still draws unless its web view is told it is hidden.
+            super::web_visible(&w, false);
+        }
+        Ok(())
+    }
+
+    /// The web view draws the temperature into a square RGBA image; this puts it in the tray.
+    /// Without an image the plain app icon comes back. `open` and `quit` are the menu's words.
+    #[tauri::command]
+    pub fn set_tray(app: AppHandle, rgba: Vec<u8>, size: u32, tooltip: String, open: String, quit: String) -> Result<(), String> {
+        let tray = app.tray_by_id("main").ok_or("no tray icon")?;
+        let icon = if (1..=256).contains(&size) && rgba.len() == (size * size * 4) as usize {
+            Some(Image::new_owned(rgba, size, size))
+        } else {
+            app.default_window_icon().cloned()
+        };
+        tray.set_icon(icon).map_err(|e| e.to_string())?;
+        if let Some(entries) = app.try_state::<Entries>() {
+            let _ = entries.0.set_text(open);
+            let _ = entries.1.set_text(quit);
+        }
+        tray.set_tooltip(Some(tooltip)).map_err(|e| e.to_string())
+    }
+
+    /// The theme and language picked in Tenki Setup (`HKCU\Software\Tenki`), as `[theme, lang]`.
+    /// Handed over once: reading them removes them.
+    #[tauri::command]
+    pub fn first_run() -> (Option<String>, Option<String>) {
+        #[cfg(windows)]
+        {
+            use winreg::{enums::*, RegKey};
+            if let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(r"Software\Tenki", KEY_READ | KEY_SET_VALUE) {
+                let take = |name: &str| {
+                    let value: Option<String> = key.get_value(name).ok();
+                    let _ = key.delete_value(name);
+                    value
+                };
+                return (take("InitialTheme"), take("InitialLang"));
+            }
+        }
+        (None, None)
+    }
+}
+
+/// GET an Open-Meteo address from Tenki's own process, returning `(status, body)`. The web view uses this when its
+/// own requests cannot connect at all, which can happen on Windows after the computer wakes from sleep.
+/// Only Open-Meteo addresses are allowed.
+#[cfg(desktop)]
+#[tauri::command]
+async fn fetch_text(url: String, timeout_ms: u64) -> Result<(u16, String), String> {
+    if !(url.starts_with("https://api.open-meteo.com/") || url.starts_with("https://geocoding-api.open-meteo.com/")) {
+        return Err("only Open-Meteo addresses are allowed".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let tls = native_tls::TlsConnector::new().map_err(|e| e.to_string())?;
+        let agent = ureq::AgentBuilder::new()
+            .tls_connector(std::sync::Arc::new(tls))
+            .redirects(0) // never follow an answer to another address
+            .timeout(std::time::Duration::from_millis(timeout_ms.clamp(1000, 60_000)))
+            .build();
+        match agent.get(&url).call() {
+            Ok(res) => {
+                let status = res.status();
+                res.into_string().map(|body| (status, body)).map_err(|e| e.to_string())
+            }
+            // Open-Meteo answers errors (a 429 for its limits, for example) with a JSON reason: pass it on.
+            Err(ureq::Error::Status(status, res)) => Ok((status, res.into_string().unwrap_or_default())),
+            Err(e) => Err(e.to_string()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Close the app. On Android this is the "Leave" button of the prompt shown when back is pressed on the main screen.
+#[tauri::command]
+fn quit(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+/// Tell the web view whether anyone can see it. Hidden, it stops drawing frames, CSS animations and
+/// `requestAnimationFrame` loops (the page sees `document.hidden`), throttles its timers, and is asked to
+/// give memory back. Hiding or minimising the window alone does not do this on Windows: a closed Tenki
+/// kept drawing its sky and shoreline in the tray.
+#[cfg(windows)]
+fn web_visible(w: &tauri::WebviewWindow, visible: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface;
+    let _ = w.with_webview(move |wv| unsafe {
+        let controller = wv.controller();
+        let _ = controller.SetIsVisible(visible);
+        if let Ok(core) = controller.CoreWebView2() {
+            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                let _ = core19.SetMemoryUsageTargetLevel(if visible {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                } else {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                });
+            }
+        }
+    });
+}
+#[cfg(all(desktop, not(windows)))]
+fn web_visible(_w: &tauri::WebviewWindow, _visible: bool) {}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default().plugin(tauri_plugin_geolocation::init());
+    #[cfg(mobile)]
+    let builder = builder.invoke_handler(tauri::generate_handler![quit]);
+
+    // TENKI_TEST_INSTANCE=1 lets a test copy run beside the installed one (used to measure CPU and GPU);
+    // give it its own WEBVIEW2_USER_DATA_FOLDER too.
+    #[cfg(desktop)]
+    let builder = if std::env::var_os("TENKI_TEST_INSTANCE").is_some() {
+        builder
+    } else {
+        // A second launch shows the copy that is already running; `--quit` closes it instead.
+        builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            tray::second(app, &args);
+        }))
+    };
+
+    #[cfg(desktop)]
+    let builder = builder
+        // The sign-in entry is the "Tenki" value under HKCU\...\Run; Tenki Setup writes the same one.
+        .plugin(tauri_plugin_autostart::Builder::new().args(["--tray"]).app_name("Tenki").build())
+        .invoke_handler(tauri::generate_handler![tray::set_tray, tray::first_run, tray::wants_settings, quit, fetch_text])
+        .setup(|app| Ok(tray::setup(app)?))
+        // Closing the window hides it; Tenki keeps running as the tray widget. Quit is in the tray menu.
+        .on_window_event(|window, event| {
+            use tauri::Manager;
+            let Some(w) = window.app_handle().get_webview_window(window.label()) else { return };
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    web_visible(&w, false);
+                }
+                // Minimised counts as hidden; coming back from the taskbar shows it again.
+                tauri::WindowEvent::Resized(_) => {
+                    if let (Ok(min), Ok(shown)) = (window.is_minimized(), window.is_visible()) {
+                        web_visible(&w, shown && !min);
+                    }
+                }
+                _ => {}
+            }
+        });
+
+    builder.run(tauri::generate_context!()).expect("error while running Tenki");
+}

@@ -1,0 +1,12 @@
+<!-- @dsCard group="Weather" height=250 -->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;500;600&family=Saira:wght@300;500;600&display=swap"><style>body{padding:16px}</style></head>
+<body class="tk-root">
+<div id="grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:12px"></div>
+<script>
+document.getElementById('grid').innerHTML = Tenki.kinds.map(function (k) {
+  return '<figure style="margin:0;display:grid;justify-items:center;gap:4px">' + Tenki.scene(k, { size: 72, label: k }) +
+    '<figcaption class="data-sm tk-muted">' + k.toUpperCase() + '</figcaption></figure>';
+}).join('');
+</script>
+</body></html>

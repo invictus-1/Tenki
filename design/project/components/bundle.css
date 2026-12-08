@@ -1,0 +1,123 @@
+/* Tenki component styles. Loads after tokens.css; every colour, size and radius here is a token. */
+
+.tk-root { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-sans); font-size: 15px; line-height: 22px; -webkit-font-smoothing: antialiased; }
+.tk-root *, .tk-root *::before { box-sizing: border-box; }
+.tk-root :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tk-muted { color: var(--ink-muted); }
+/* Glass: a card is translucent `surface` that blurs the animated sky behind it. With nothing behind, it reads as plain `surface`. */
+.tk-card { background: color-mix(in srgb, var(--surface) 58%, transparent); -webkit-backdrop-filter: blur(16px) saturate(1.5); backdrop-filter: blur(16px) saturate(1.5); border: 1px solid color-mix(in srgb, var(--ink) 9%, var(--line)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ink) 9%, transparent); border-radius: var(--radius-lg); padding: var(--space-4); }
+.tk-glass { background: color-mix(in srgb, var(--bg) 72%, transparent); -webkit-backdrop-filter: blur(20px) saturate(1.5); backdrop-filter: blur(20px) saturate(1.5); }
+
+/* Language: CJK glyph shapes follow the lang attribute. */
+[lang|="ja"] { --font-sans: var(--font-sans-ja); }
+[lang|="zh"] { --font-sans: var(--font-sans-zh); }
+
+/* Theme detail: the few things a theme changes besides colour. */
+[data-theme="phosphor"] { --font-sans: var(--font-mono); --font-display: var(--font-mono); }
+[data-theme="pixel"] { --font-display: "DotGothic16", var(--font-mono); --radius-sm: 0px; --radius-md: 4px; --radius-lg: 4px; --radius-full: 4px; }
+[data-theme="sumi"], [data-theme^="sakura"], [data-theme^="momiji"] { --font-display: "Shippori Mincho", "Yu Mincho", serif; }
+[data-theme="cyberpunk"] { --radius-sm: 0px; --radius-md: 2px; --radius-lg: 4px; --radius-full: 2px; }
+
+/* ---- Condition scenes ---- */
+.tk-scene { display: block; overflow: visible; flex: none; }
+.tk-sun { fill: var(--sun); }
+.tk-rays { transform-box: fill-box; transform-origin: center; animation: tk-spin 40s linear infinite; }
+.tk-rays line { stroke: var(--sun); stroke-width: 4; stroke-linecap: round; }
+.tk-moon { fill: var(--snow); }
+.tk-star { fill: var(--snow); animation: tk-twinkle 2.4s ease-in-out infinite alternate; }
+.tk-cloud { fill: var(--cloud); animation: tk-drift 5s ease-in-out infinite alternate; }
+.tk-cloud--back { opacity: .55; animation-duration: 7s; animation-direction: alternate-reverse; }
+.tk-drop { stroke: var(--rain); stroke-width: 3; stroke-linecap: round; animation: tk-fall 1s linear infinite; }
+.tk-flake { fill: var(--snow); animation: tk-snow 2.6s linear infinite; }
+.tk-bolt { fill: var(--storm); animation: tk-flash 3.5s linear infinite; }
+.tk-fog { stroke: var(--cloud); stroke-width: 4; stroke-linecap: round; animation: tk-mist 4s ease-in-out infinite alternate; }
+.tk-scene--still * { animation: none; }
+@keyframes tk-spin { to { transform: rotate(360deg); } }
+@keyframes tk-drift { from { transform: translateX(-2px); } to { transform: translateX(3px); } }
+@keyframes tk-fall { 0% { transform: translate(0, 0); opacity: 0; } 20% { opacity: 1; } 100% { transform: translate(-5px, 16px); opacity: 0; } }
+@keyframes tk-snow { 0% { transform: translate(0, 0); opacity: 0; } 20% { opacity: 1; } 100% { transform: translate(3px, 18px); opacity: 0; } }
+@keyframes tk-flash { 0%, 60%, 100% { opacity: .3; } 62% { opacity: 1; } 66% { opacity: .45; } 68% { opacity: 1; } 80% { opacity: .3; } }
+@keyframes tk-twinkle { from { opacity: .35; } to { opacity: 1; } }
+@keyframes tk-mist { from { transform: translateX(-4px); } to { transform: translateX(4px); } }
+@media (prefers-reduced-motion: reduce) { .tk-scene * { animation: none; } }
+
+/* ---- CurrentHero ---- */
+.tk-hero { display: grid; gap: var(--space-2); justify-items: start; }
+.tk-hero__now { display: flex; align-items: center; gap: var(--space-4); }
+.tk-hero .temp-hero { text-shadow: var(--glow); }
+.tk-hero__meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); color: var(--ink-muted); }
+
+/* ---- HourlyStrip ---- */
+.tk-hourly { display: flex; gap: var(--space-1); overflow-x: auto; padding: var(--space-3); }
+.tk-hour { flex: 0 0 56px; display: grid; justify-items: center; gap: var(--space-1); padding: var(--space-2) 0; border-radius: var(--radius-md); }
+.tk-hour[aria-current] { background: color-mix(in srgb, var(--surface-raised) 70%, transparent); }
+.tk-hour__pop { display: flex; align-items: flex-end; width: 6px; height: 28px; border-radius: var(--radius-sm); background: var(--line); overflow: hidden; }
+.tk-hour__pop i { display: block; width: 100%; height: var(--pop, 0%); background: var(--rain); }
+
+/* ---- DailyList ---- */
+.tk-daily { padding: var(--space-1) var(--space-4); }
+.tk-day { display: grid; grid-template-columns: 56px 28px 64px 32px minmax(48px, 1fr) 32px; align-items: center; gap: var(--space-3); min-height: var(--space-12); border-top: 1px solid var(--line); }
+.tk-day:first-child { border-top: 0; }
+.tk-day__lo { color: var(--ink-muted); text-align: right; }
+/* Chance of rain, with how much falls under it. The amount is the number people look for, so it is `ink`. */
+.tk-day__wet { display: grid; gap: 1px; padding: var(--space-1) 0; }
+.tk-day__amt { color: var(--ink); white-space: nowrap; letter-spacing: 0; }
+.amt-ic { display: inline-block; width: 10px; height: 12px; margin-right: 3px; vertical-align: -1px; }
+.amt-ic--rain { fill: var(--rain); }
+.amt-ic--snow { fill: none; stroke: var(--snow); stroke-width: 1.6; stroke-linecap: round; }
+.tk-range { position: relative; height: 6px; border-radius: var(--radius-sm); background: var(--line); }
+.tk-range i { position: absolute; top: 0; bottom: 0; left: var(--from); right: calc(100% - var(--to)); border-radius: inherit; background: linear-gradient(90deg, var(--cold), var(--warm)); }
+
+/* ---- MetricTile ---- */
+.tk-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: var(--space-3); }
+.tk-metric { display: grid; gap: var(--space-1); align-content: start; }
+.tk-metric__label { color: var(--ink-muted); text-transform: uppercase; }
+.tk-metric__unit { font-family: var(--font-sans); font-size: 13px; font-weight: 500; color: var(--ink-muted); margin-left: var(--space-1); }
+
+/* ---- ConfidenceMeter ---- */
+.tk-conf { display: grid; gap: var(--space-2); }
+.tk-conf__head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); }
+.tk-conf__bar { display: flex; gap: var(--space-1); }
+.tk-conf__bar i { flex: 1; height: 8px; border-radius: var(--radius-sm); background: var(--line); }
+.tk-conf__bar i.on { background: var(--accent); }
+.tk-conf__models { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.tk-chip { border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 2px 6px; color: var(--ink-muted); }
+.tk-chip--out { border-style: dashed; color: var(--ink); }
+
+/* ---- AlertBanner ---- */
+.tk-alert { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--alert); color: var(--on-alert); }
+.tk-alert svg { flex: none; margin-top: 2px; fill: currentColor; }
+.tk-alert p { margin: 0; }
+
+/* ---- Button ---- */
+.tk-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 40px; padding: 0 var(--space-4); border: 1px solid transparent; border-radius: var(--radius-md); background: var(--accent); color: var(--on-accent); box-shadow: var(--glow); font-family: inherit; font-size: 13px; line-height: 18px; font-weight: 600; cursor: pointer; transition: transform 80ms ease-out; }
+.tk-btn:active { transform: scale(.97); }
+.tk-btn--quiet { background: transparent; color: var(--ink); border-color: var(--line-strong); box-shadow: none; }
+.tk-btn:disabled { opacity: .45; cursor: default; box-shadow: none; }
+
+/* ---- LanguageSwitch (segmented control) ---- */
+.tk-seg { display: inline-flex; gap: var(--space-1); padding: var(--space-1); border: 1px solid var(--line-strong); border-radius: var(--radius-full); background: var(--surface); }
+.tk-seg button { min-height: 32px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-full); background: transparent; color: var(--ink-muted); font-family: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+.tk-seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+
+/* ---- ThemePicker ---- */
+.tk-themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: var(--space-3); }
+.tk-swatch { display: grid; gap: var(--space-2); padding: var(--space-1); border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: transparent; color: var(--ink); font-family: inherit; font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; }
+.tk-swatch[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tk-swatch__chip { display: flex; align-items: flex-end; gap: var(--space-1); height: 56px; padding: var(--space-2); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); font-family: var(--font-display); font-size: 18px; line-height: 1; }
+.tk-swatch__chip i { width: 12px; height: 12px; border-radius: 50%; }
+.tk-swatch__chip i:first-of-type { margin-left: auto; background: var(--accent); box-shadow: var(--glow); }
+.tk-swatch__chip i:nth-of-type(2) { background: var(--rain); }
+.tk-swatch__chip i:nth-of-type(3) { background: var(--sun); }
+.tk-swatch__name { padding: 0 var(--space-1) var(--space-1); }
+
+/* ---- LocationSearch ---- */
+.tk-search { display: grid; gap: var(--space-2); }
+.tk-input { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; padding: 0 var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--surface); }
+.tk-input:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tk-input svg { flex: none; fill: none; stroke: var(--ink-muted); stroke-width: 2; stroke-linecap: round; }
+.tk-input input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; }
+.tk-input input::placeholder { color: var(--ink-muted); opacity: 1; }
+.tk-results { list-style: none; margin: 0; padding: var(--space-1); border-radius: var(--radius-md); background: var(--surface-raised); box-shadow: var(--sheet); }
+.tk-results li { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); }
+.tk-results li[aria-selected="true"] { background: var(--surface); }

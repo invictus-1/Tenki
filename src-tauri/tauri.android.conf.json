@@ -1,0 +1,7 @@
+{
+  "app": {
+    "windows": [
+      { "label": "main", "title": "Tenki", "visible": true, "backgroundColor": "#05070b" }
+    ]
+  }
+}

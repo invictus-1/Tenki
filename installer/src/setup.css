@@ -1,0 +1,76 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Copyright (c) 2026 invictus-1. Additional terms under section 7: see ADDITIONAL-TERMS.md */
+
+/* Tenki Setup: a fixed 980 x 640 frameless window in front of the app's view. Colours and radii come from the design tokens. */
+html, body { height: 100%; }
+body { display: grid; grid-template-rows: 48px 1fr auto; overflow: hidden; user-select: none; -webkit-user-select: none; cursor: default; }
+body.tk-root { color: var(--on); }
+h1, p { margin: 0; }
+[hidden] { display: none !important; }
+.v-scrim { background: linear-gradient(90deg, color-mix(in srgb, var(--scrim) 66%, transparent), color-mix(in srgb, var(--scrim) 34%, transparent) 38%, transparent 66%), linear-gradient(color-mix(in srgb, var(--scrim) 46%, transparent), transparent 92px), linear-gradient(transparent 72%, color-mix(in srgb, var(--scrim) 70%, transparent)); }
+
+/* Title bar: drag anywhere on it */
+#top { position: relative; display: flex; align-items: center; gap: var(--space-2); padding-left: var(--space-4); text-shadow: var(--halo); }
+.brand { flex: 1; align-self: stretch; display: flex; align-items: center; gap: var(--space-2); }
+.logo { flex: none; fill: none; stroke-width: 6; stroke-linecap: round; overflow: visible; pointer-events: none; }
+.logo-far { stroke: var(--on); opacity: .5; }
+.logo-near { stroke: var(--accent); }
+.logo-sun { fill: var(--sun); }
+.logo-line { stroke: var(--on); }
+.langs { display: flex; }
+.langs button { height: 32px; padding: 0 var(--space-2); border: 0; border-bottom: 2px solid transparent; background: none; color: var(--on); font: 500 13px/18px var(--font-sans); text-shadow: var(--halo); cursor: pointer; opacity: .85; }
+.langs button:hover, .langs button[aria-pressed="true"] { opacity: 1; }
+.langs button[aria-pressed="true"] { font-weight: 600; border-bottom-color: var(--on); }
+.win-btn { align-self: flex-start; display: grid; place-items: center; width: 46px; height: 40px; padding: 0; border: 0; background: none; color: var(--on); }
+.win-btn:hover { background: color-mix(in srgb, var(--surface) 60%, transparent); color: var(--ink); }
+.win-btn:last-child:hover { background: #d13438; color: #fff; }
+.win-btn svg { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; }
+
+/* Each page rises in, its parts one after another */
+#stage { position: relative; display: grid; align-items: center; padding: 0 var(--space-12); min-height: 0; }
+.pane { display: grid; justify-items: start; gap: var(--space-4); width: 480px; text-shadow: var(--halo); }
+.pane > * { animation: rise 620ms cubic-bezier(.2, .8, .2, 1) both; }
+.pane > :nth-child(2) { animation-delay: 80ms; }
+.pane > :nth-child(3) { animation-delay: 160ms; }
+.pane > :nth-child(4) { animation-delay: 240ms; }
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+.name { font: 600 44px/1.15 var(--font-display); text-shadow: var(--glow), var(--halo); }
+.name--big { font-size: 104px; line-height: 1; letter-spacing: -.02em; margin-left: -.04em; white-space: nowrap; }
+.name--big [lang="ja"] { font: 500 40px/1 'Yu Mincho', var(--font-display); letter-spacing: .04em; margin-left: var(--space-1); }
+.tagline { font: 500 19px/28px var(--font-sans); max-width: 440px; overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-2); text-shadow: none; }
+.tk-btn.big { min-height: 48px; min-width: 148px; padding: 0 var(--space-6); font-size: 15px; }
+.tk-btn--quiet { background: color-mix(in srgb, var(--surface) 72%, transparent); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.line { color: var(--on); }
+
+/* Options */
+.opts { display: grid; gap: var(--space-1); width: 100%; box-sizing: border-box; padding: var(--space-3); text-align: left; color: var(--ink); text-shadow: none; background: color-mix(in srgb, var(--surface) 84%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); }
+.field { display: grid; gap: var(--space-2); padding: var(--space-2); }
+.row { display: flex; gap: var(--space-2); }
+.row .tk-input { flex: 1; min-width: 0; }
+.row .tk-input input { font-family: var(--font-mono); font-size: 13px; user-select: text; -webkit-user-select: text; }
+.opt { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); width: 100%; min-height: 48px; padding: var(--space-2); border: 0; border-radius: var(--radius-md); background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.opt:hover { background: color-mix(in srgb, var(--surface-raised) 70%, transparent); }
+.opt > span { display: grid; gap: 2px; }
+.knob { flex: none; position: relative; width: 42px; height: 24px; border-radius: var(--radius-full); border: 1px solid var(--line-strong); transition: background 160ms ease-out; }
+.knob::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: var(--radius-full); background: var(--ink-muted); transition: transform 160ms ease-out, background 160ms ease-out; }
+.opt[aria-checked="true"] .knob { background: var(--accent); border-color: var(--accent); }
+.opt[aria-checked="true"] .knob::after { transform: translateX(18px); background: var(--on-accent); }
+
+/* Progress: the sky does the showing */
+.pct { font-size: 148px; line-height: 1; margin-left: -.04em; letter-spacing: .01em; font-variant-numeric: tabular-nums; text-shadow: var(--glow), var(--halo); }
+.track { width: 400px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--on) 26%, transparent); overflow: hidden; }
+.track i { display: block; height: 100%; border-radius: inherit; background: var(--on); transform-origin: left; transform: scaleX(0); }
+.step { color: var(--on); min-height: 18px; max-width: 460px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The fourteen places along the bottom */
+#foot { position: relative; display: grid; gap: var(--space-2); padding: 0 var(--space-12) 28px; text-shadow: var(--halo); }
+#picked { display: flex; gap: var(--space-2); align-items: baseline; }
+#picked [lang="ja"] { font: 500 14px/20px 'Yu Mincho', var(--font-display); }
+.strip { display: grid; grid-template-columns: repeat(14, 1fr); gap: 8px; }
+.sw { position: relative; height: 44px; padding: 0; border: 0; border-radius: var(--radius-sm); overflow: hidden; background: none; cursor: pointer; box-shadow: 0 0 0 1px color-mix(in srgb, var(--on) 34%, transparent), 0 4px 14px #0004; transition: transform 200ms cubic-bezier(.2, .8, .2, 1); }
+.sw .thumb { display: block; width: 100%; height: 100%; }
+.sw:hover { transform: translateY(-4px) scale(1.12); z-index: 1; }
+.sw[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--scrim), 0 0 0 4px var(--on); }
+
+@media (prefers-reduced-motion: reduce) { .pane > * { animation: none; } }
