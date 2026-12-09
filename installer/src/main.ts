@@ -50,7 +50,7 @@ const api = {
 let mockStep: (s: Step) => void = () => {};
 function mock(cmd: string): unknown {
   const q = new URLSearchParams(location.search);
-  if (cmd === 'info') return { mode: q.get('mode') === 'uninstall' ? 'uninstall' : 'install', version: '0.4.0', theme: q.get('theme') ?? 'torii', dir: 'C:\\Users\\you\\AppData\\Local\\Tenki', existing_version: null, running: false, autostart: true, desktop: false, size_mb: 4, has_data: false };
+  if (cmd === 'info') return { mode: q.get('mode') === 'uninstall' ? 'uninstall' : 'install', version: '0.4.1', theme: q.get('theme') ?? 'torii', dir: 'C:\\Users\\you\\AppData\\Local\\Tenki', existing_version: null, running: false, autostart: true, desktop: false, size_mb: 4, has_data: false };
   if (cmd === 'install' || cmd === 'uninstall') {
     const steps: [number, string, string][] = cmd === 'install'
       ? [[0.04, 'target', 'C:\\Users\\you\\AppData\\Local\\Tenki'], [0.15, 'unpacking', '3.4 MB'], [0.45, 'written', 'tenki.exe'], [0.55, 'written', 'uninstall.exe'], [0.65, 'startmenu', ''], [0.8, 'registered', ''], [0.9, 'autostart', ''], [1, 'done', '']]

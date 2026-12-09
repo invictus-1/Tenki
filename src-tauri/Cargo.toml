@@ -1,6 +1,6 @@
 [package]
 name = "tenki"
-version = "0.4.0"
+version = "0.4.1"
 description = "Weather forecasts blended from many models"
 edition = "2021"
 license = "GPL-3.0-only"

@@ -34,6 +34,7 @@ h1, p { margin: 0; }
 .pane > :nth-child(3) { animation-delay: 160ms; }
 .pane > :nth-child(4) { animation-delay: 240ms; }
 @keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+.name, .tagline { word-break: auto-phrase; } /* Japanese breaks between words, not inside them */
 .name { font: 600 44px/1.15 var(--font-display); text-shadow: var(--glow), var(--halo); }
 .name--big { font-size: 104px; line-height: 1; letter-spacing: -.02em; margin-left: -.04em; white-space: nowrap; }
 .name--big [lang="ja"] { font: 500 40px/1 'Yu Mincho', var(--font-display); letter-spacing: .04em; margin-left: var(--space-1); }

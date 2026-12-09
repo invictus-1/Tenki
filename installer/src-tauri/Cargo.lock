@@ -3337,7 +3337,7 @@ dependencies = [
 
 [[package]]
 name = "tenki-setup"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "miniz_oxide 0.8.9",

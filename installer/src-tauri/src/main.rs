@@ -504,28 +504,10 @@ fn relaunch_from_temp(dir: &Path) -> bool {
     std::process::Command::new(&temp).args(args).spawn().is_ok()
 }
 
-/// Windows' System32 folder, asked of Windows itself: a program started by bare name could be
-/// another one in the folder this runs from, and some of these run as administrator.
-fn system_dir() -> PathBuf {
-    let mut buf = [0u16; 260];
-    let n = unsafe { windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut buf)) } as usize;
-    if n == 0 || n > buf.len() {
-        return r"C:\Windows\System32".into();
-    }
-    String::from_utf16_lossy(&buf[..n]).into()
-}
-
-fn schedule_self_delete() {
+/// A running exe can't be deleted, but it can take a name that says it is left over.
+fn step_aside() {
     if let Ok(me) = std::env::current_exe() {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        // raw_arg: cmd needs these quotes exactly as written, not re-escaped.
-        let system = system_dir();
-        let _ = std::process::Command::new(system.join("cmd.exe"))
-            .current_dir(&system)
-            .raw_arg(format!("/C ping 127.0.0.1 -n 3 > nul & del \"{}\"", me.display()))
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
+        let _ = std::fs::rename(me, std::env::temp_dir().join(format!("tenki-uninstalled-{}.tmp", std::process::id())));
     }
 }
 
@@ -572,7 +554,7 @@ fn main() {
         .run(move |_app, event| {
             if let tauri::RunEvent::Exit = event {
                 if from_temp {
-                    schedule_self_delete();
+                    step_aside();
                 }
             }
         });

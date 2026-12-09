@@ -1,6 +1,6 @@
 [package]
 name = "tenki-setup"
-version = "0.4.0"
+version = "0.4.1"
 description = "Tenki installer and uninstaller"
 edition = "2021"
 license = "GPL-3.0-only"
