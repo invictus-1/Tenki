@@ -271,6 +271,13 @@ function setLook(sun: number): void {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--bg').trim());
 }
 
+/** Turns the arrow beside the wind speed to where it's blowing, the short way round (350° to 10° is 20°, not 340°). */
+let arrowAt = 0;
+function turnArrow(to: number): void {
+  arrowAt += ((to - arrowAt + 180) % 360 + 360) % 360 - 180;
+  document.querySelector<SVGElement>('#wind svg')?.style.setProperty('transform', `rotate(${arrowAt}deg)`);
+}
+
 /** Shows the picked hour (or now) in the big numbers, the tiles and the view, without drawing the page again. */
 function showMoment(): void {
   const p = active(), fc = p ? forecastOf(p.id) : null, at = document.getElementById('at');
@@ -300,6 +307,8 @@ function showMoment(): void {
     day ? `<span class="hilo"><b>${deg(day.hi)}</b> ${deg(day.lo)}</span>` : '', `<span>${t('feels', { v: deg(h.feels) })}</span>`,
     !live ? `<span>${t('chance', { v: pop5(h.pop) })}</span>` : !day ? '' : wet.length ? `<span>${wet.join(' ')} ${t('today')}</span>` : `<span>${t('dryToday')}</span>`,
   ].join(''));
+  put('wind-text', `${t('wind')} ${wind(h.wind)} ${WIND[settings.wind][1]}`);
+  turnArrow(h.dir + 180);
   put('tiles', tiles(fc, j, h, day, live));
   $('strip').setAttribute('aria-valuenow', String(live ? 0 : j - i));
   $('strip').setAttribute('aria-valuetext', `${live ? t('now') : when}, ${deg(h.temp)}, ${kindName(h.kind)}`);
@@ -442,7 +451,7 @@ function drawMain(): void {
         <div class="hero-top">${name}<span id="when" class="heading"></span><button class="now-chip label" id="back-now" data-act="now" hidden>${t('backNow')}</button>${previewing ? `<button class="now-chip label" data-act="demo" data-val="">${t('previewOn')}</button>` : ''}</div>
         <div class="hero-now"><div class="temp-hero" id="temp">${deg(cur.temp)}</div><div id="icon"></div></div>
         <div class="heading" id="cond"></div>
-        <div class="hero-meta label" id="meta"></div>
+        <div class="hero-meta label"><span id="meta"></span><span id="wind"><span id="wind-text"></span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 11V1.500M2.300 5.200 6 1.500l3.700 3.700"/></svg></span></div>
       </section>
       ${alert}
       ${ribbon(fc, i)}
