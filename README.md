@@ -17,6 +17,7 @@ Tenki shows your weather as a place. When it rains where you live, it rains on t
 - 🌅 **A view that follows your sky.** Sunrise, dusk, moon, cloud, rain, snow, fog and lightning, all from your real forecast.
 - ⏳ **Slide along the hours.** Move over the temperature curve and the whole scene travels there with you.
 - 🎯 **Ten forecasts in one.** Tenki blends up to ten weather models and tells you how closely they agree.
+- 💨 **Windy days at a glance.** A wind graph runs under the hours, with the speeds at its side, and windy days carry a mark.
 - 🌡️ **The temperature in your taskbar.** Close the window and it stays in the corner.
 - 🌏 **English, 日本語 and 中文.**
 - ⚡ **Light.** A 6 MB download, and it rests when you aren't looking.

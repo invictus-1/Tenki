@@ -75,14 +75,14 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
 .hilo b { opacity: 1; font-weight: 700; margin-right: 4px; }
 
 /* The hour ribbon */
-.ribbon-card { padding: 0; overflow: hidden; }
+.ribbon-card { position: relative; padding: 0; overflow: hidden; }
 .ribbon { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; cursor: crosshair; outline-offset: -3px !important; border-radius: inherit; }
 .ribbon::-webkit-scrollbar { display: none; }
 .ribbon.dragging { cursor: grabbing; }
 .ribbon.dragging .rb-in { pointer-events: none; }
-.rb-in { position: relative; display: flex; height: 178px; margin: 8px 0 6px; }
+.rb-in { position: relative; display: flex; height: 266px; margin: 8px 0 6px; }
 .rb-in > svg { position: absolute; inset: 0; display: block; }
-.rb-hour { position: relative; flex: 0 0 50px; display: flex; flex-direction: column; align-items: center; gap: 1px; height: 100%; }
+.rb-hour { position: relative; flex: 0 0 50px; display: flex; flex-direction: column; align-items: center; gap: 1px; height: 178px; }
 .rb-hour > :first-child { height: 18px; line-height: 18px; color: var(--ink-muted); white-space: nowrap; }
 .rb-hour > b:first-child { color: var(--accent); }
 .rb-hour > .data { position: absolute; padding-left: 4px; font-weight: 600; }
@@ -99,6 +99,26 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
 .rb-at::before { content: ''; position: absolute; left: -1px; top: calc(var(--y) - 14px); bottom: 0; width: 2px; border-radius: 1px; background: linear-gradient(var(--accent), transparent); opacity: .6; }
 .rb-at i { position: absolute; left: -7px; top: calc(var(--y) - 27px); width: 14px; height: 14px; border-radius: 50%; background: var(--ink); border: 3px solid var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent), var(--glow); }
 .rb-at.picked::before { opacity: 1; }
+.rb-at::after { content: ''; position: absolute; left: -4px; top: calc(var(--w) - 24px); width: 8px; height: 8px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--accent); }
+
+/* The wind: a line coloured by its speed, gusts dashed above it, and the speeds at the side */
+.wind-line { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.wind-fill { opacity: .34; }
+.wind-gust { fill: none; stroke: var(--ink-muted); stroke-width: 1.2; stroke-dasharray: 3 4; opacity: .8; vector-effect: non-scaling-stroke; }
+.wind-mark { fill: none; stroke: var(--ink); stroke-width: 1; opacity: .13; vector-effect: non-scaling-stroke; }
+.wind-at { position: absolute; right: 6px; transform: translateY(-50%); color: var(--ink-muted); letter-spacing: 0; line-height: 12px; }
+.wind-side { position: absolute; inset: 8px 0 auto; pointer-events: none; }
+.wind-name { position: absolute; left: 10px; display: flex; align-items: center; gap: 4px; line-height: 14px; color: var(--ink-muted); letter-spacing: 0; white-space: nowrap; }
+.wind-name b { color: var(--ink); font-weight: 600; }
+.wind-name i { width: 16px; margin-left: 8px; border-top: 1.5px dashed currentColor; }
+.wind-scale { position: absolute; right: 0; width: 44px; }
+.wind-scale .wind-at { padding: 0 4px; border-radius: 6px; background: color-mix(in srgb, var(--surface) 78%, transparent); color: var(--ink); }
+.wind-plot { position: relative; padding-right: 30px; }
+.wind-plot .wind-at { right: 0; }
+.wind-ic { width: 12px; height: 12px; fill: none; stroke: var(--sun); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.day-wind { grid-area: wind; display: flex; justify-content: center; align-items: center; gap: 4px; letter-spacing: 0; }
+.day-wind.strong .wind-ic { stroke: var(--alert); }
+.day-wet .day-wind { display: none; }
 
 /* The days: side by side on a wide window, rows on a phone */
 .days { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 0 2px; padding: 6px; }
@@ -113,7 +133,7 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
 .day-range { grid-area: range; position: relative; width: 72px; max-width: 100%; height: 4px; margin: 3px auto 1px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 14%, transparent); }
 .day-range i { position: absolute; inset: 0 calc(100% - var(--to)) 0 var(--from); border-radius: inherit; background: linear-gradient(90deg, var(--cold), var(--warm)); }
 .day-wet { grid-area: wet; display: flex; justify-content: center; gap: 6px; letter-spacing: 0; white-space: nowrap; overflow: hidden; }
-.day-detail { grid-area: 2 / 1 / 3 / -1; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--space-2) var(--space-6); margin-top: 6px; padding: var(--space-4) var(--space-3) var(--space-3); border-top: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); }
+.day-detail { grid-area: 2 / 1 / 3 / -1; display: grid; grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-6); margin-top: 6px; padding: var(--space-4) var(--space-3) var(--space-3); border-top: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); }
 .day-detail > .heading { grid-column: 1 / -1; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: var(--space-3); margin: 0; }
 .stat { display: grid; gap: 2px; align-content: start; }
@@ -126,6 +146,9 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
 .chart-rain { fill: var(--rain); opacity: .6; }
 .chart-ticks { position: relative; height: 14px; }
 .chart-ticks span { position: absolute; transform: translateX(-50%); }
+
+/* A row for the wind only when one of the days is windy */
+.days--wind > .day { grid-template: 'name name' auto 'icon hi' 1fr 'icon lo' 1fr 'range range' auto 'wet wet' 16px 'wind wind' 16px / auto auto; }
 
 /* Tiles with their instruments */
 .more { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
@@ -259,12 +282,14 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
   #back-now { position: absolute; right: var(--space-2); bottom: var(--space-2); }
   .place { font-size: 26px; line-height: 32px; }
   .days { display: block; padding: var(--space-1) var(--space-3); }
-  .day { width: 100%; min-height: 52px; padding: 4px 0; grid-template: 'name icon wet lo range hi' 1fr / 48px 32px 70px 34px minmax(40px, 1fr) 36px; gap: 0 var(--space-2); justify-content: stretch; text-align: left; border-radius: 0; }
+  .day, .days--wind > .day { width: 100%; min-height: 52px; padding: 4px 0; grid-template: 'name icon wet lo range hi' 1fr / 48px 32px 70px 34px minmax(40px, 1fr) 36px; gap: 0 var(--space-2); justify-content: stretch; text-align: left; border-radius: 0; }
   .day + .day, .day-detail + .day { border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); }
   .day:hover, .day[aria-expanded="true"] { background: none; }
   .day-name { flex-direction: column; align-items: flex-start; gap: 0; }
   .day-name .data-sm { display: inline; }
   .day-wet { flex-direction: column; gap: 0; align-items: flex-start; }
+  .day > .day-wind { display: none; }
+  .day-wet .day-wind { display: flex; }
   .day-hi, .day-lo { align-self: center; text-align: right; }
   .day-range { width: 100%; height: 6px; margin: 0; }
   .day-detail { margin: 0; padding: var(--space-1) 0 var(--space-4); border: 0; }

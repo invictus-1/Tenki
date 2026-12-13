@@ -19,6 +19,7 @@ import './app.css';
 import './ds/bundle.js';
 import themes from './ds/themes.json';
 import { version as VERSION } from '../package.json';
+import { STRONG, WINDY, windScale } from './wind';
 import { agreement, current, ended, isWet, nowIndex, MODELS, type Day, type Forecast, type Hour, type Kind } from './blend';
 import { fetchForecast, FetchError, locate, searchPlaces, type FailKind, type Trip } from './api';
 import { compass, LANGS, setLang, t, weekday } from './i18n';
@@ -79,6 +80,18 @@ const deg = (c: number): string => `${Math.round(settings.temp === 'f' ? (c * 9)
 const gap = (c: number): number => (settings.temp === 'f' ? (c * 9) / 5 : c);
 const WIND = { kmh: [1, 'km/h'], ms: [1 / 3.6, 'm/s'], mph: [0.621371, 'mph'] } as const;
 const wind = (kmh: number): number => Math.round(kmh * WIND[settings.wind][0]);
+const windUnit = (): string => WIND[settings.wind][1];
+/** Gusts for the graphs: a forecast without them must not draw a line below the wind. */
+const gustOf = (h: Hour): number => Math.max(h.wind, h.gust);
+/** The scale beside a wind graph, in the chosen unit, and the height of a speed (km/h) between `bottom` and `top`. */
+function windAxis(hs: Hour[], top: number, bottom: number): { marks: [number, number][]; y: (kmh: number) => number } {
+  const f = WIND[settings.wind][0], s = windScale(Math.max(...hs.map(gustOf)) * f, 25 * f);
+  const y = (kmh: number): number => bottom - ((kmh * f) / s.top) * (bottom - top);
+  return { marks: s.marks.map((m) => [m, y(m / f)]), y };
+}
+/** Calm is grey, from WINDY on it turns yellow, from STRONG on red: the colour belongs to the speed, not to the graph. */
+const windColors = (id: string, y: (kmh: number) => number): string => `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${y(0).toFixed(1)}" y2="${y(100).toFixed(1)}"><stop offset=".14" stop-color="var(--ink-muted)"/><stop offset="${WINDY / 100}" stop-color="var(--sun)"/><stop offset="${STRONG / 100}" stop-color="var(--alert)"/></linearGradient>`;
+const GUST = '<svg class="wind-ic" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 4.500h6a1.700 1.700 0 1 0-1.600-2.300M1 7.500h8.500a1.700 1.700 0 1 1-1.600 2.300"/></svg>';
 const hhmm = (time: string): string => time.slice(11, 16);
 const pop5 = (p: number): number => Math.round(p / 5) * 5;
 
@@ -174,6 +187,21 @@ function chart(hs: Hour[], title: string): string {
   </section>`;
 }
 
+/** A day's wind and gusts, with the speeds at the side. */
+function windChart(hs: Hour[]): string {
+  const n = hs.length;
+  if (n < 12) return '';
+  const W = 480, H = 120, { marks, y } = windAxis(hs, 8, H - 2);
+  const line = (v: (h: Hour) => number): string => hs.map((h, j) => `${j ? 'L' : 'M'}${((j / (n - 1)) * W).toFixed(1)} ${y(v(h)).toFixed(1)}`).join('');
+  const most = wind(Math.max(...hs.map((h) => h.wind))), gust = t('gusts', { v: wind(Math.max(...hs.map((h) => h.gust))) });
+  const ticks = hs.map((h, j) => (j && j < n - 1 && +h.time.slice(11, 13) % 3 === 0 ? `<span style="left:${((j / (n - 1)) * 100).toFixed(1)}%">${h.time.slice(11, 13)}</span>` : '')).join('');
+  return `<section class="chart">
+    <div class="tk-conf__head"><span class="label">${t('wind')}</span><span class="data tk-muted">${most} ${windUnit()} · ${gust}</span></div>
+    <div class="wind-plot"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(`${t('wind')} ${most} ${windUnit()}, ${gust}`)}"><defs>${windColors('gale-day', y)}</defs>${marks.map(([, my]) => `<path class="wind-mark" d="M0 ${my.toFixed(1)}H${W}"/>`).join('')}<path class="wind-fill" fill="url(#gale-day)" d="${line((h) => h.wind)}L${W} ${y(0)}L0 ${y(0)}Z"/><path class="wind-gust" d="${line(gustOf)}"/><path class="wind-line" stroke="url(#gale-day)" d="${line((h) => h.wind)}"/></svg>${marks.map(([v, my]) => `<span class="wind-at data-sm" aria-hidden="true" style="top:${((my / H) * 88).toFixed(1)}px">${v}</span>`).join('')}
+    <div class="chart-ticks data-sm tk-muted">${ticks}</div></div>
+  </section>`;
+}
+
 const uvLevel = (v: number): string => t(`uv.${v < 3 ? 0 : v < 6 ? 1 : v < 8 ? 2 : v < 11 ? 3 : 4}`);
 const minutes = (time: string): number => +time.slice(11, 13) * 60 + +time.slice(14, 16);
 
@@ -201,20 +229,24 @@ function dayDetail(fc: Forecast, d: Day): string {
     <p class="heading">${kindName(d.kind)}</p>
     <dl class="stats">${stats}</dl>
     ${chart(hs, t('dayChart'))}
+    ${windChart(hs)}
   </div>`;
 }
 
 // ---------- the hour ribbon ----------
 // Every hour of the forecast as one flowing line: temperature, the spread between the models around it, the chance of
-// rain, night and day. Sliding along it moves the whole app to that hour.
+// rain, night and day, and below it the wind with its own scale. Sliding along it moves the whole app to that hour.
 const HW = 50, RT = 66, RB = 142, RH = 178; // an hour's width, the curve's top and bottom, the height
-let ribbonY: (j: number) => number = () => RB; // the curve's height at hour j (fractions allowed), for the marker
+const WT = RH + 20, WB = WT + 64, TH = WB + 4; // the wind's top and bottom under it, and the height of both together
+let ribbonY: (j: number) => number = () => RB, ribbonW: (j: number) => number = () => WB; // the curves' heights at hour j (fractions allowed), for the marker
 
 function ribbon(fc: Forecast, i: number): string {
   const hs = fc.hours.slice(i), n = hs.length, W = n * HW;
   const lo = Math.min(...hs.map((h) => h.temp)), hi = Math.max(...hs.map((h) => h.temp));
   const x = (j: number): number => j * HW + HW / 2, yOf = (c: number): number => RB - ((c - lo) / Math.max(4, hi - lo)) * (RB - RT);
-  ribbonY = (j) => { const a = Math.min(n - 1, Math.max(0, Math.floor(j))), b = Math.min(n - 1, a + 1), f = j - a; return yOf(hs[a].temp + (hs[b].temp - hs[a].temp) * f * f * (3 - 2 * f)); };
+  const between = (v: (h: Hour) => number) => (j: number): number => { const a = Math.min(n - 1, Math.max(0, Math.floor(j))), b = Math.min(n - 1, a + 1), f = j - a; return v(hs[a]) + (v(hs[b]) - v(hs[a])) * f * f * (3 - 2 * f); };
+  const air = windAxis(hs, WT, WB);
+  ribbonY = between((h) => yOf(h.temp)); ribbonW = between((h) => air.y(h.wind));
   /** A smooth line through the points. */
   const curve = (p: [number, number][]): string => p.map(([px, py], j) => (j ? `C${px - HW / 2},${p[j - 1][1].toFixed(1)} ${px - HW / 2},${py.toFixed(1)} ${px},${py.toFixed(1)}` : `M${px},${py.toFixed(1)}`)).join('');
   const pts = hs.map((h, j): [number, number] => [x(j), yOf(h.temp)]);
@@ -223,9 +255,9 @@ function ribbon(fc: Forecast, i: number): string {
   let nights = '', marks = '', cells = '', from = -1;
   hs.forEach((h, j) => {
     if (!h.isDay && from < 0) from = j;
-    if ((h.isDay || j === n - 1) && from >= 0) { nights += `<rect x="${from * HW}" width="${(j - from) * HW}" height="${RH}"/>`; from = -1; }
+    if ((h.isDay || j === n - 1) && from >= 0) { nights += `<rect x="${from * HW}" width="${(j - from) * HW}" height="${TH}"/>`; from = -1; }
     const date = h.time.slice(0, 10), day = fc.days.find((d) => d.date === date), p = pop5(h.pop), first = j > 0 && h.time.endsWith('T00:00');
-    if (first) marks += `<line class="rb-day" x1="${j * HW}" x2="${j * HW}" y2="${RH}"/>`;
+    if (first) marks += `<line class="rb-day" x1="${j * HW}" x2="${j * HW}" y2="${TH}"/>`;
     for (const [s, rise] of [[day?.sunrise, true], [day?.sunset, false]] as const) {
       if (!s || s.slice(0, 13) !== h.time.slice(0, 13) || (j === 0 && s.slice(14, 16) < clockAt(fc).slice(3))) continue;
       marks += `<g class="rb-sun" transform="translate(${(x(j) + (minutes(s) % 60) * (HW / 60)).toFixed(1)} 0)"><line y1="50" y2="${RH - 34}"/><path d="${rise ? 'M-5,0a5,5 0 0 1 10,0zM0,-8v-4M-7.500,-5.500l-2.500,-2.500M7.500,-5.500l2.500,-2.500' : 'M-5,0a5,5 0 0 1 10,0zM0,-13v5M-2.800,-10.500l2.800,2.800 2.800,-2.800'}" transform="translate(0 ${RH - 18})"/></g>`;
@@ -234,12 +266,15 @@ function ribbon(fc: Forecast, i: number): string {
     cells += `<div class="rb-hour">${label}${scene(h.kind, 26)}<span class="data" style="top:${(yOf(h.temp) - 23).toFixed(0)}px">${deg(h.temp)}</span>${p >= 10 ? `<span class="data-sm rb-pop">${p}%</span>` : ''}</div>`;
   });
   const bars = hs.map((h, j) => (h.pop >= 8 ? `<rect x="${x(j) - 15}" y="${(RH - 16 - h.pop * 0.3).toFixed(1)}" width="30" height="${(h.pop * 0.3).toFixed(1)}" rx="3"/>` : '')).join('');
+  const blow = curve(hs.map((h, j): [number, number] => [x(j), air.y(h.wind)])), gusts = curve(hs.map((h, j): [number, number] => [x(j), air.y(gustOf(h))]));
+  const lane = `${air.marks.map(([, y]) => `<path class="wind-mark" d="M0 ${y.toFixed(1)}H${W}"/>`).join('')}<path class="wind-fill" fill="url(#gale)" d="${blow}L${x(n - 1)},${WB}L${x(0)},${WB}Z"/><path class="wind-gust" d="${gusts}"/><path class="wind-line" stroke="url(#gale)" d="${blow}"/>`;
   return `<section class="tk-card ribbon-card"><h2 class="sr">${t('hourly')}</h2>
     <div class="ribbon" id="strip" tabindex="0" role="slider" aria-label="${t('hourly')}" aria-valuemin="0" aria-valuemax="${n - 1}" aria-valuenow="0"><div class="rb-in" style="width:${W}px">
-      <svg width="${W}" height="${RH}" aria-hidden="true"><defs><linearGradient id="heat" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${RT}" y2="${RB}"><stop stop-color="var(--warm)"/><stop offset="1" stop-color="var(--cold)"/></linearGradient><linearGradient id="heat2" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${RT - 10}" y2="${RH - 14}"><stop stop-color="var(--warm)" stop-opacity=".34"/><stop offset="1" stop-color="var(--cold)" stop-opacity="0"/></linearGradient></defs>
-        <g class="rb-night">${nights}</g><path fill="url(#heat2)" d="${curve(pts)}L${x(n - 1)},${RH - 14}L${x(0)},${RH - 14}Z"/><g class="rb-rain">${bars}</g>${marks}<path class="rb-band" d="${band}"/><path class="rb-line" stroke="url(#heat)" d="${curve(pts)}"/></svg>
+      <svg width="${W}" height="${TH}" aria-hidden="true"><defs>${windColors('gale', air.y)}<linearGradient id="heat" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${RT}" y2="${RB}"><stop stop-color="var(--warm)"/><stop offset="1" stop-color="var(--cold)"/></linearGradient><linearGradient id="heat2" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${RT - 10}" y2="${RH - 14}"><stop stop-color="var(--warm)" stop-opacity=".34"/><stop offset="1" stop-color="var(--cold)" stop-opacity="0"/></linearGradient></defs>
+        <g class="rb-night">${nights}</g><path fill="url(#heat2)" d="${curve(pts)}L${x(n - 1)},${RH - 14}L${x(0)},${RH - 14}Z"/><g class="rb-rain">${bars}</g>${marks}<path class="rb-band" d="${band}"/><path class="rb-line" stroke="url(#heat)" d="${curve(pts)}"/>${lane}</svg>
       ${cells}<div class="rb-at" id="at" aria-hidden="true"><i></i></div>
-    </div></div></section>`;
+    </div></div>
+    <div class="wind-side data-sm" aria-hidden="true"><span class="wind-name" style="top:${RH + 2}px"><b>${t('wind')}</b> ${windUnit()}<i></i>${t('gustLine')}</span><span class="wind-scale" style="top:${WT - 8}px;height:${TH - WT + 8}px">${air.marks.map(([v, y]) => `<span class="wind-at" style="top:${(y - WT + 8).toFixed(1)}px">${v}</span>`).join('')}</span></div></section>`;
 }
 
 // ---------- the moment the app shows ----------
@@ -298,6 +333,7 @@ function showMoment(): void {
   view.set(v.state, settings.sky === 'on', live ? 1 : 2.6);
   at.style.transform = `translateX(${(f * HW + HW / 2).toFixed(1)}px)`;
   at.style.setProperty('--y', `${ribbonY(f).toFixed(1)}px`);
+  at.style.setProperty('--w', `${ribbonW(f).toFixed(1)}px`);
   at.classList.toggle('picked', !live);
   document.getElementById('back-now')?.toggleAttribute('hidden', live || !held);
   const key = `${live ? 'now' : j} ${v.kind} ${h.temp}`;
@@ -327,11 +363,13 @@ function daily(fc: Forecast, today: string): string {
   if (!days.length) return ''; // an old forecast in its last hours
   const min = Math.min(...days.map((d) => d.lo)), span = Math.max(1, Math.max(...days.map((d) => d.hi)) - min);
   const pct = (c: number): string => `${Math.round(((c - min) / span) * 100)}%`;
-  const rows = days.map((d: Day) => {
+  const blows = days.map((d) => Math.max(0, ...fc.hours.slice(d.from, d.to).map((h) => h.wind)));
+  const rows = days.map((d: Day, k) => {
     const open = openDay === d.date, wet = wetParts(d);
-    return `<button class="day" data-act="day" data-id="${d.date}" aria-expanded="${open}"><span class="day-name"><b class="label">${d.date === today ? t('today') : weekday(d.date)}</b><span class="data-sm tk-muted">${+d.date.slice(5, 7)}/${+d.date.slice(8, 10)}</span></span>${scene(d.kind, 34, true, kindName(d.kind))}<span class="data day-hi">${deg(d.hi)}</span><span class="day-range" style="--from:${pct(d.lo)};--to:${pct(d.hi)}"><i></i></span><span class="data day-lo">${deg(d.lo)}</span><span class="day-wet data-sm">${wet.length ? wet.map((w) => `<span>${w}</span>`).join('') : d.pop >= 10 ? `<span class="tk-muted">${pop5(d.pop)}%</span>` : ''}</span></button>${open ? dayDetail(fc, d) : ''}`;
+    const air = blows[k] >= WINDY ? `<span class="day-wind data-sm${blows[k] >= STRONG ? ' strong' : ''}">${GUST}<span class="sr">${t('wind')} </span>${wind(blows[k])}<span class="sr"> ${windUnit()}</span></span>` : '';
+    return `<button class="day" data-act="day" data-id="${d.date}" aria-expanded="${open}"><span class="day-name"><b class="label">${d.date === today ? t('today') : weekday(d.date)}</b><span class="data-sm tk-muted">${+d.date.slice(5, 7)}/${+d.date.slice(8, 10)}</span></span>${scene(d.kind, 34, true, kindName(d.kind))}<span class="data day-hi">${deg(d.hi)}</span><span class="day-range" style="--from:${pct(d.lo)};--to:${pct(d.hi)}"><i></i></span><span class="data day-lo">${deg(d.lo)}</span><span class="day-wet data-sm">${wet.length ? wet.map((w) => `<span>${w}</span>`).join('') : d.pop >= 10 ? `<span class="tk-muted">${pop5(d.pop)}%</span>` : ''}${air}</span>${air}</button>${open ? dayDetail(fc, d) : ''}`;
   }).join('');
-  return `<section><h2 class="sr">${t('daily', { n: days.length })}</h2><div class="tk-card days" style="--n:${days.length}">${rows}</div></section>`;
+  return `<section><h2 class="sr">${t('daily', { n: days.length })}</h2><div class="tk-card days${blows.some((b) => b >= WINDY) ? ' days--wind' : ''}" style="--n:${days.length}">${rows}</div></section>`;
 }
 
 // ---------- the tiles: each with a small instrument ----------
