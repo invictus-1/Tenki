@@ -8,17 +8,47 @@ use crate::problems::{self, note, Detail};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
 use tauri::Manager;
 
 /// The last run ended without closing, and nobody was told yet.
 static CRASHED: AtomicBool = AtomicBool::new(false);
 static KEPT: AtomicBool = AtomicBool::new(false);
 
-/// How long the same problem isn't noted again. A forecast that fails is asked for again every few
-/// minutes, and a count of those would tell how long this PC was on.
-const QUIET: Duration = Duration::from_secs(24 * 60 * 60);
+/// For how many days the same problem isn't noted again. Tenki can start with Windows and asks for the
+/// forecast all day: a count or a line for every time that fails would tell when this PC was on.
+const QUIET_DAYS: i64 = 7;
+
+/// Whether the list has this problem from the last days. The list itself remembers, also after a restart,
+/// and an emptied one notes it again.
+fn known(problem: Problem, detail: &Detail) -> bool {
+    let number = match detail {
+        Detail::System(n) => format!("{} error {n}", if cfg!(windows) { "Windows" } else { "system" }),
+        Detail::Http(n) => format!("web answer {n}"),
+        _ => String::new(),
+    };
+    let today = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| (d.as_secs() / 86400) as i64);
+    problems::list().iter().any(|p| {
+        p.code == problem as u16 && p.detail == number && p.version == env!("CARGO_PKG_VERSION") && day(&p.when).is_some_and(|d| (today - d).abs() < QUIET_DAYS)
+    })
+}
+
+/// "2026-12-13 …" as days since 1970. The time zone can put it one day off, which doesn't matter here.
+fn day(when: &str) -> Option<i64> {
+    let mut parts = when.get(..10)?.split('-').map(|n| n.parse::<i64>().ok());
+    let (y, m, d) = (parts.next()??, parts.next()??, parts.next()??);
+    // Years that start in March, so that the leap day comes last.
+    let (y, m) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
+    Some(365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + d - 1 - 719468)
+}
+
+#[cfg(test)]
+#[test]
+fn days_are_counted_right() {
+    assert_eq!(day("1970-01-01 00:00"), Some(0));
+    assert_eq!(day("2024-02-29 12:00"), Some(19782));
+    assert_eq!(day("2026-12-13 06:14"), Some(20800));
+    assert_eq!(day("nothing"), None);
+}
 
 /// Call first in the app's setup, in the one copy that keeps running.
 pub fn start(app: &tauri::App) {
@@ -122,11 +152,7 @@ pub fn app_problem(what: &str, number: i32) {
         "scene" => (Problem::Scene, Detail::None),
         _ => return,
     };
-    static LAST: Mutex<Vec<(Problem, i32, Instant)>> = Mutex::new(Vec::new());
-    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-    last.retain(|l| l.2.elapsed() < QUIET);
-    if !last.iter().any(|l| l.0 == problem && l.1 == number) {
-        last.push((problem, number, Instant::now()));
+    if !known(problem, &detail) {
         note(problem, detail);
     }
 }
