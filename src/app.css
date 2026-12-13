@@ -167,7 +167,7 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
 
 /* Choosing a view */
 .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: var(--space-3); width: 100%; }
-.theme { position: relative; display: grid; padding: 0; border: 0; border-radius: var(--radius-md); overflow: hidden; background: none; color: #fff; font: inherit; text-align: left; cursor: pointer; aspect-ratio: 16 / 10; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent); transition: transform 180ms ease-out, box-shadow 160ms; }
+.theme { position: relative; isolation: isolate; display: grid; padding: 0; border: 0; border-radius: var(--radius-md); overflow: hidden; background: none; color: #fff; font: inherit; text-align: left; cursor: pointer; aspect-ratio: 16 / 10; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent); transition: transform 180ms ease-out, box-shadow 160ms; }
 .theme .thumb { position: absolute; inset: 0; width: 100%; height: 100%; transition: transform 500ms cubic-bezier(.2, .8, .2, 1); }
 .theme::after { content: ''; position: absolute; inset: 40% 0 0; background: linear-gradient(transparent, #000a); }
 .theme > span { z-index: 1; align-self: end; grid-area: 1 / 1; padding: var(--space-2) var(--space-3); text-shadow: 0 1px 4px #000a; }
