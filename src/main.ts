@@ -20,19 +20,25 @@ import './ds/bundle.js';
 import themes from './ds/themes.json';
 import { version as VERSION } from '../package.json';
 import { agreement, current, ended, isWet, nowIndex, MODELS, type Day, type Forecast, type Hour, type Kind } from './blend';
-import { fetchForecast, FetchError, lastRoute, locate, searchPlaces, type FailKind } from './api';
+import { fetchForecast, FetchError, locate, searchPlaces, type FailKind, type Trip } from './api';
 import { compass, LANGS, setLang, t, weekday } from './i18n';
 import type { SceneState } from './scene';
+import { PROBLEMS } from './problem-words';
+import { clearProblems, endedBadly, noteProblem, readProblems, recordProblems, watchPage, type Problem, type ProblemLog } from './problems';
 import { LANDS } from './scenes';
 import { createView, thumb } from './view';
 import { ambient } from './ambient';
 import {
-  addLog, dropForecast, loadActive, loadForecast, loadLog, loadPlaces, loadSettings, saveActive, saveForecast, savePlaces, saveSettings,
+  addLog, dropForecast, dropOldLog, loadActive, loadForecast, loadLog, loadPlaces, loadSettings, saveActive, saveForecast, savePlaces, saveSettings,
   type Place, type Settings,
 } from './store';
 
 const STALE_MS = 20 * 60 * 1000;
 const OTHERS_MS = 3 * 60 * 60 * 1000; // the saved places that are not open
+
+watchPage();
+addEventListener('tenki-no-scene', () => { if (settings.sky !== 'off') noteProblem('scene'); });
+dropOldLog();
 
 // ---------- state ----------
 let settings: Settings = loadSettings();
@@ -40,7 +46,8 @@ let places: Place[] = loadPlaces();
 let activeId: string | null = loadActive();
 let status: 'idle' | 'loading' | 'error' = 'idle';
 let openDay: string | null = null;
-let sheet: 'places' | 'settings' | null = null;
+type Sheet = 'places' | 'settings' | 'problems' | null;
+let sheet: Sheet = null;
 let results: Place[] = [];
 const cache = new Map<string, Forecast | null>();
 const THEMES = (themes as { id: string; name: string; night?: string }[]).filter((x) => !x.night);
@@ -567,24 +574,81 @@ function stepBack(): void {
 $('main').addEventListener('scroll', stepBack, { passive: true });
 
 /** The reason the last update failed, in a sentence; an HTTP error names its status. */
-const why = (kind: string | null | undefined = failKind, detail = failDetail): string =>
-  t(`why.${kind ?? 'network'}`, { d: (detail.match(/HTTP \d+/) ?? [''])[0] });
+const why = (kind: string | null | undefined = failKind, status = failStatus): string =>
+  t(`why.${kind ?? 'network'}`, { d: `HTTP ${status}` });
 
-/** The last refreshes, newest first: when, where, and how each went. */
+/** The last refreshes, newest first: when, and how each went. */
 function connectionLog(): string {
   const rows = loadLog().slice(0, 12).map((e) => {
     const when = new Date(e.at), at = `${String(when.getMonth() + 1).padStart(2, '0')}/${String(when.getDate()).padStart(2, '0')} ${clock(e.at)}`;
     const how = e.ok
       ? `<span class="log-ok">${t('logOk', { s: (e.ms / 1000).toFixed(1) })}</span>`
-      : `<span class="log-fail">${why(e.kind, e.detail ?? '')}</span><span class="log-detail">${esc(e.detail ?? '')}</span>`;
-    return `<li class="${e.ok ? 'ok' : 'fail'}"><span class="data tk-muted">${at}</span><span class="label">${esc(e.place)}</span><span class="log-how caption">${how}${e.route === 'native' ? ` <span class="tk-muted">${t('logNative')}</span>` : ''}</span></li>`;
+      : `<span class="log-fail">${why(e.kind, e.status)}</span>`;
+    return `<li class="${e.ok ? 'ok' : 'fail'}"><span class="data tk-muted">${at}</span><span class="log-how caption">${how}${e.route === 'native' ? ` <span class="tk-muted">${t('logNative')}</span>` : ''}</span></li>`;
   }).join('');
   return `<div class="setting"><span class="label tk-muted">${t('log')}</span>${rows ? `<ul class="conn-log">${rows}</ul>` : `<span class="caption tk-muted">${t('logEmpty')}</span>`}</div>`;
 }
 
 const hourText = (h: number): string => `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
 
-let drawn: 'places' | 'settings' | null = null;
+// ---------- what went wrong ----------
+let problems: ProblemLog | null = null;
+let copied: 'yes' | 'no' | null = null;
+let stuck = false; // the list couldn't be emptied or switched off, so it would be wrong to act as if it was
+const NATIVE = '__TAURI_INTERNALS__' in window;
+
+/** `when` is local on Windows; Android's side only knows UTC. */
+function told(when: string): string {
+  const [y, m, d, h, min] = when.split(/\D/).map(Number);
+  return since(ANDROID ? Date.UTC(y, m - 1, d, h, min) : new Date(y, m - 1, d, h, min).getTime());
+}
+function problemRow(p: Problem): string {
+  const [place, what, fix] = (settings.lang !== 'en' && PROBLEMS[p.code]?.[settings.lang]) || [p.place, p.what, p.fix];
+  return `<li><span class="problem-head"><b>${esc(place)}</b><span class="caption tk-muted">${esc(told(p.when))}${p.times > 1 ? ` · ${t('times', { n: p.times })}` : ''}</span></span>
+    <span>${esc(what)}</span><span class="tk-muted">${esc(fix)}</span>
+    <span class="log-detail">code ${p.code}${p.detail ? ` · ${esc(p.detail)}` : ''} · ${esc(p.spot)} · Tenki ${esc(p.version)}</span></li>`;
+}
+function problemSheet(): string {
+  const log = problems;
+  if (!log) return '';
+  if (!log.kept) return `<p class="caption tk-muted">${t('problemsAdmin')}</p>`;
+  return `<p class="caption tk-muted">${t('problemsIntro')}</p>
+    ${log.list.length ? `<ul class="problems">${log.list.map(problemRow).join('')}</ul>` : `<p class="label">${t(log.on ? 'problemsNone' : 'problemsOff')}</p>`}
+    ${log.list.length ? `<div class="setting"><span class="label tk-muted">${t('report')}</span><span class="caption tk-muted">${t('reportNote')}</span>
+      <pre id="report" class="report" tabindex="0" aria-label="${t('report')}">${esc(log.report)}</pre>
+      <div class="row"><button class="tk-btn" data-act="problems-copy">${t('copyReport')}</button><button class="tk-btn tk-btn--quiet" data-act="problems-clear">${t('deleteAll')}</button></div>
+      <span class="caption tk-muted" role="status">${copied ? t(copied === 'yes' ? 'copied' : 'copyFailed') : ''}</span></div>` : ''}
+    <div class="setting"><span class="label tk-muted">${t('keepList')}</span><div class="tk-seg" role="group" aria-label="${t('keepList')}"><button data-act="problems-keep" data-val="1" aria-pressed="${log.on}">${t('on')}</button><button data-act="problems-keep" data-val="0" aria-pressed="${!log.on}">${t('off')}</button></div><span class="caption tk-muted">${t('keepListNote')}</span>
+      ${stuck ? `<span class="problems-stuck" role="alert">${t('problemsStuck')}</span>` : ''}</div>`;
+}
+async function openProblems(): Promise<void> {
+  const log = await readProblems().catch(() => null);
+  if (!log || sheet === 'problems') return;
+  problems = log; copied = null; stuck = false;
+  // It lies over Settings, so going back leads there.
+  if (!sheet) { pushLayer(); askAutostart(); }
+  pushLayer();
+  sheet = 'problems'; renderSheet();
+}
+async function changeProblems(done: Promise<boolean>): Promise<void> {
+  stuck = !(await done.catch(() => false)); copied = null;
+  problems = await readProblems().catch(() => problems);
+  if (sheet === 'problems') renderSheet();
+}
+async function copyReport(): Promise<void> {
+  // What is on the screen, not what may have been added since.
+  copied = await navigator.clipboard.writeText(problems?.report ?? '').then(() => 'yes' as const, () => 'no' as const);
+  if (sheet === 'problems') renderSheet();
+}
+/** Tenki ended without closing last time. Said once, and calmly: it stays until it's answered. */
+function sayEndedBadly(): void {
+  const el = document.createElement('div');
+  el.id = 'crashed'; el.className = 'tk-glass'; el.setAttribute('role', 'status');
+  el.innerHTML = `<span class="label">${t('endedBadly')}</span><span class="row"><button class="tk-btn tk-btn--quiet" data-act="crashed-close">${t('close')}</button><button class="tk-btn" data-act="crashed-show">${t('showMe')}</button></span>`;
+  document.body.append(el);
+}
+
+let drawn: Sheet = null;
 function drawSheet(): void {
   const el = $('sheet'), was = drawn;
   drawn = sheet;
@@ -610,6 +674,8 @@ function drawSheet(): void {
       <div class="tk-search"><label class="tk-input">${I.search}<input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="${t('search')}" aria-label="${t('search')}"></label><ul id="results" class="tk-results" role="listbox" hidden></ul></div>
       <p id="sheet-msg" class="caption tk-muted"></p>
       <ul class="saved">${placeRows(true)}</ul>`;
+  } else if (sheet === 'problems') {
+    body = `${head(t('problems'))}${problemSheet()}`;
   } else {
     body = `${head(t('settings'))}
       <div class="setting"><span class="label tk-muted">${t('language')}</span>${seg('lang', settings.lang, LANGS.map((l) => [l.id, l.label, l.tag]))}</div>
@@ -623,6 +689,7 @@ function drawSheet(): void {
         <button class="tk-btn tk-btn--quiet" data-act="demo" data-val=""${demo.base === null && demo.hour === null ? ' disabled' : ''}>${t('live')}</button>
         <span class="caption tk-muted">${t('previewNote')}</span></div>
       ${connectionLog()}
+      ${NATIVE ? `<div class="setting"><span class="label tk-muted">${t('problems')}</span><button class="tk-btn tk-btn--quiet" data-act="problems">${t('problemsOpen')}</button><span class="caption tk-muted">${t('problemsNote')}</span></div>` : ''}
       <p class="caption tk-muted">${t('attribution')}<br>${t('blendNote', { n: MODELS.length })}<br>Tenki ${VERSION}</p>`;
   }
   el.innerHTML = `<div class="sheet-back" data-act="close"></div><section class="sheet" role="dialog" aria-modal="true" aria-label="${t(sheet)}">${body}</section>`;
@@ -631,7 +698,8 @@ function drawSheet(): void {
     const q = $('q') as HTMLInputElement;
     q.value = typed;
     if (again) renderResults(); else q.focus({ preventScroll: true });
-  } else if (!again) el.querySelector<HTMLElement>('.sheet .icon-btn')?.focus({ preventScroll: true });
+  } else if (was === 'problems' && sheet === 'settings') el.querySelector<HTMLElement>('[data-act="problems"]')?.focus(); // back where it was opened
+  else if (!again) el.querySelector<HTMLElement>('.sheet .icon-btn')?.focus({ preventScroll: true });
 }
 
 let chosen = 0; // the search result Enter adds; the arrow keys move it
@@ -672,7 +740,7 @@ async function updateTray(): Promise<void> {
   try {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('set_tray', { rgba: Array.from(g.getImageData(0, 0, size, size).data), size, tooltip: `${placeName(p)} · ${text} · ${summary(fc, nowIndex(fc, now))}`, ...words });
-  } catch { /* the tray is a nicety; the app works without it */ }
+  } catch { noteProblem('tray'); /* the tray is a nicety; the app works without it */ }
 }
 
 async function setAutostart(on: boolean): Promise<void> {
@@ -680,7 +748,7 @@ async function setAutostart(on: boolean): Promise<void> {
     const a = await import('@tauri-apps/plugin-autostart');
     await (on ? a.enable() : a.disable());
     autostart = await a.isEnabled();
-  } catch { autostart = null; }
+  } catch { autostart = null; noteProblem('autostart'); }
   renderSheet();
 }
 
@@ -697,7 +765,7 @@ function applySettings(): void {
 // ---------- actions ----------
 // After a failed update, try again soon and then less often: 15 s, 45 s, 2 min, then every 5 min.
 const RETRY_S = [15, 45, 120, 300];
-let failKind: FailKind | null = null, failDetail = '', fails = 0, retryTimer = 0;
+let failKind: FailKind | null = null, failStatus = 0, fails = 0, retryTimer = 0;
 /** A place and where it is: "Current location" keeps its id when it moves. */
 const spot = (p: Place): string => `${p.id} ${p.lat} ${p.lon}`;
 const loading = new Set<string>();
@@ -716,11 +784,11 @@ async function load(force: boolean): Promise<void> {
   if (!force && fresh(have, STALE_MS)) { void loadOthers(); return; }
   loading.add(key); status = 'loading'; renderBar();
   clearTimeout(retryTimer);
-  const t0 = performance.now();
+  const t0 = performance.now(), trip: Trip = { route: 'web' };
   try {
-    const fc = await fetchForecast(p);
+    const fc = await fetchForecast(p, trip);
     keep(p, fc);
-    addLog({ at: Date.now(), place: placeName(p), ok: true, ms: Math.round(performance.now() - t0), route: lastRoute });
+    addLog({ at: Date.now(), ok: true, ms: Math.round(performance.now() - t0), route: trip.route });
     if (open()) {
       if (!have) entrance = 'rise'; // the first forecast for a place arrives with the full entrance
       fails = 0; failKind = null; status = 'idle';
@@ -728,9 +796,9 @@ async function load(force: boolean): Promise<void> {
     }
   } catch (e) {
     const err = e instanceof FetchError ? e : new FetchError('data', String((e as Error)?.message ?? e));
-    addLog({ at: Date.now(), place: placeName(p), ok: false, ms: Math.round(performance.now() - t0), route: lastRoute, kind: err.kind, detail: err.message });
+    addLog({ at: Date.now(), ok: false, ms: Math.round(performance.now() - t0), route: trip.route, kind: err.kind, ...(err.kind === 'http' && { status: err.number }) });
     if (open()) {
-      failKind = err.kind; failDetail = err.message; status = 'error';
+      failKind = err.kind; failStatus = err.number; status = 'error';
       clearTimeout(retryTimer);
       retryTimer = window.setTimeout(() => void load(true), RETRY_S[Math.min(fails++, RETRY_S.length - 1)] * 1000);
     }
@@ -767,7 +835,7 @@ function pushLayer(): void { if (!ANDROID) history.pushState({ layer: ++depth },
 /** Close the top layer the way the back button would. */
 function back(): void { if (depth > 0) history.back(); else closeTop(); }
 function closeTop(): void {
-  if (sheet) { sheet = null; renderSheet(); } else if (openDay) { openDay = null; renderMain(); }
+  if (sheet) { sheet = sheet === 'problems' ? 'settings' : null; renderSheet(); } else if (openDay) { openDay = null; renderMain(); }
 }
 /** Forget every open layer's history entry (used when the screen changes underneath them). */
 function dropLayers(): void { if (depth > 0) { skipPops++; history.go(-depth); depth = 0; } }
@@ -851,10 +919,15 @@ function onSearch(q: string, wait = 250): void {
   }, wait);
 }
 
+function askAutostart(): void {
+  if (DESKTOP) void import('@tauri-apps/plugin-autostart').then((a) => a.isEnabled()).then((v) => { if (v !== autostart) { autostart = v; if (sheet === 'settings') renderSheet(); } }).catch(() => {});
+}
+
 function openSettings(): void {
+  if (sheet === 'problems') { back(); return; }
   if (!sheet) pushLayer();
   sheet = 'settings'; renderSheet();
-  if (DESKTOP) void import('@tauri-apps/plugin-autostart').then((a) => a.isEnabled()).then((v) => { if (v !== autostart) { autostart = v; if (sheet === 'settings') renderSheet(); } }).catch(() => {});
+  askAutostart();
 }
 
 document.addEventListener('click', (e) => {
@@ -875,6 +948,13 @@ document.addEventListener('click', (e) => {
     case 'stay': hideLeave(); break;
     case 'leave': void import('@tauri-apps/api/core').then(({ invoke }) => invoke('quit')).catch(() => history.back()); break;
     case 'settings': openSettings(); break;
+    case 'problems': void openProblems(); break;
+    case 'problems-copy': void copyReport(); break;
+    case 'problems-clear': void changeProblems(clearProblems()); break;
+    case 'problems-keep': void changeProblems(recordProblems(el.dataset.val === '1')); break;
+    case 'crashed-show': void openProblems(); // and the note goes
+    // falls through
+    case 'crashed-close': document.getElementById('crashed')?.remove(); break;
     case 'autostart': void setAutostart(el.dataset.val === '1'); break;
     case 'close': back(); break;
     case 'refresh': void load(true); break;
@@ -983,6 +1063,8 @@ ambient.start(DESKTOP); // one 30 fps clock for everything that moves; rests whe
 applySettings();
 renderAll();
 void load(false);
+
+if (NATIVE) void endedBadly().then((yes) => { if (yes) sayEndedBadly(); }).catch(() => {});
 
 // On Windows: take over, once, the theme and language picked in Tenki Setup.
 if (DESKTOP) {

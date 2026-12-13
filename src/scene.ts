@@ -167,12 +167,12 @@ export function createScene(canvas: HTMLCanvasElement, again: () => void) {
   const u: Record<string, WebGLUniformLocation | null> = {};
 
   function build(): void {
-    if (!gl) return;
+    if (!gl) { dispatchEvent(new Event('tenki-no-scene')); return; }
     const sh = (type: number, src: string): WebGLShader => { const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s); return s; };
     const prog = gl.createProgram()!, frag = sh(gl.FRAGMENT_SHADER, FRAG);
     gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT)); gl.attachShader(prog, frag); gl.linkProgram(prog);
     ok = !!gl.getProgramParameter(prog, gl.LINK_STATUS);
-    if (!ok) { console.warn(gl.getShaderInfoLog(frag)); return; }
+    if (!ok) { console.warn(gl.getShaderInfoLog(frag)); if (!gl.isContextLost()) dispatchEvent(new Event('tenki-no-scene')); return; }
     gl.useProgram(prog);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); // one triangle covers the canvas

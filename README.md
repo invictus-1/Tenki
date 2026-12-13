@@ -49,6 +49,7 @@ Windows 10 or 11, 64-bit. Tenki also runs on Android, but for now you have to bu
 - **How sure is it?** The agreement bar is full when the models say the same. Models that are far off are named.
 - **Closing the window** keeps Tenki in the taskbar corner. Right-click it there to quit.
 - **Your places and settings** stay on your PC. Removing Tenki keeps them, unless you tick the box.
+- **If something goes wrong:** Settings, **Problems** lists what it was and what you can try. It never holds your places or anything you typed, it never leaves your device, and you can empty it or turn it off.
 
 | | |
 | --- | --- |
@@ -82,13 +83,14 @@ Needs Rust (stable, MSVC) and Node.
 ```bash
 npm install
 npm run tauri dev    # with hot reload
-npm test             # the blending tests
+npm test             # the tests
 npm run setup        # release/Tenki-Setup-<version>.exe
 npm run android      # a debug APK for arm64 phones; "-- install" puts it on a connected phone
 ```
 
 - `src/scenes.ts` draws the fourteen places, `scene.ts` the sky and water, `fall.ts` rain, snow and petals, and `view.ts` lights it all for one sun and one weather
 - `src/blend.ts` is the forecast, `api.ts` talks to Open-Meteo, `main.ts` is the window, in plain TypeScript
+- `src-tauri/src/problem_list.rs` is everything the list of problems can say; `problems.rs` keeps it, `trouble.rs` is its place in Tenki
 - `src-tauri/` is the Rust side (Tauri 2), `installer/` the setup, `design/` the design system
 
 `tenki.exe --settings` opens Settings and `--quit` closes a running Tenki. The setup works without a window with `--silent`.

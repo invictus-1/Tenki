@@ -4,12 +4,14 @@
 // Open-Meteo: one multi-model forecast request per place, the place search, and the device's position.
 import { blend, MODELS, HOURLY_VARS, type Forecast } from './blend';
 import type { Lang } from './i18n';
+import { noteProblem, notePage, outage } from './problems';
 import type { Place } from './store';
 
-/** Why a request failed, in words the app can show. */
+/** Why a request failed, in words the app can show. The text is for nobody but the code here: it can hold the address, and so the place. */
 export type FailKind = 'network' | 'timeout' | 'limit' | 'http' | 'data';
 export class FetchError extends Error {
-  constructor(public kind: FailKind, detail: string) { super(detail); }
+  /** `number`: the web's answer (503), or Windows' own number for a connection that failed. */
+  constructor(public kind: FailKind, detail: string, public number = 0) { super(detail); }
 }
 
 const DESKTOP = '__TAURI_INTERNALS__' in window && !/Android/i.test(navigator.userAgent);
@@ -35,8 +37,8 @@ async function viaNative(url: string, ms: number): Promise<any> {
   try {
     r = await invoke<[number, string]>('fetch_text', { url, timeoutMs: ms });
   } catch (e) {
-    const m = String(e);
-    throw new FetchError(/timed? ?out/i.test(m) ? 'timeout' : 'network', m);
+    const [late, number] = Array.isArray(e) ? (e as [boolean, number]) : [false, 0];
+    throw new FetchError(late ? 'timeout' : 'network', 'no connection through Windows either', number);
   }
   return parse(r[0], r[1]);
 }
@@ -45,24 +47,24 @@ function parse(status: number, text: string): any {
   let j: any = null;
   try { j = JSON.parse(text); } catch { /* not JSON */ }
   if (status === 429) throw new FetchError('limit', j?.reason ?? 'HTTP 429');
-  if (status < 200 || status >= 300) throw new FetchError('http', `HTTP ${status}${j?.reason ? `: ${j.reason}` : ''}`);
+  if (status < 200 || status >= 300) throw new FetchError('http', `HTTP ${status}${j?.reason ? `: ${j.reason}` : ''}`, status);
   if (!j) throw new FetchError('data', 'the answer was not JSON');
   if (j.error) throw new FetchError(/limit/i.test(j.reason ?? '') ? 'limit' : 'data', j.reason ?? 'error');
   return j;
 }
 
-/** Which way the last forecast request went, for the connection log. */
-export let lastRoute: 'web' | 'native' = 'web';
+/** Which way a request went, for the connection log. */
+export interface Trip { route: 'web' | 'native' }
 
-async function getJson(url: string, ms = 20000): Promise<any> {
-  lastRoute = 'web';
+async function getJson(url: string, ms = 20000, trip: Trip = { route: 'web' }): Promise<any> {
+  trip.route = 'web';
   try {
     return await viaWebView(url, ms);
   } catch (e) {
     // On Windows, a web view can lose its network after the computer sleeps while Windows itself is fine.
     // When the web view cannot connect at all, ask Tenki's own process to make the same request.
     if (!DESKTOP || !(e instanceof FetchError) || (e.kind !== 'network' && e.kind !== 'timeout')) throw e;
-    lastRoute = 'native';
+    trip.route = 'native';
     return viaNative(url, ms);
   }
 }
@@ -70,7 +72,24 @@ async function getJson(url: string, ms = 20000): Promise<any> {
 /** Models Open-Meteo no longer knows. One unknown name makes it refuse the whole request. */
 const gone = new Set<string>();
 
-export async function fetchForecast(p: Place): Promise<Forecast> {
+const offline = outage();
+
+export async function fetchForecast(p: Place, trip: Trip = { route: 'web' }): Promise<Forecast> {
+  try {
+    const fc = await askForecast(p, trip);
+    offline.over();
+    if (trip.route === 'native') noteProblem('windows');
+    return fc;
+  } catch (e) {
+    const off = e instanceof FetchError && (e.kind === 'network' || e.kind === 'timeout');
+    if (!off) offline.over();
+    if (!(e instanceof FetchError)) { noteProblem('data'); notePage(e); }
+    else if (!off || offline.failed(Date.now())) noteProblem(e.kind, e.number);
+    throw e;
+  }
+}
+
+async function askForecast(p: Place, trip: Trip): Promise<Forecast> {
   // Your own position is only sent to about a kilometre; a forecast needs no more.
   const digits = p.here ? 2 : 4;
   let raw: any;
@@ -82,11 +101,12 @@ export async function fetchForecast(p: Place): Promise<Forecast> {
       models: models.map((m) => m.id).join(','), forecast_days: '10', timezone: 'auto',
     });
     try {
-      raw = await getJson(`https://api.open-meteo.com/v1/forecast?${q}`);
+      raw = await getJson(`https://api.open-meteo.com/v1/forecast?${q}`, 20000, trip);
     } catch (e) {
       const bad = e instanceof FetchError && e.kind === 'http' ? models.find((m) => e.message.includes(m.id)) : undefined;
       if (!bad || models.length < 3) throw e;
       gone.add(bad.id); // go on without it
+      noteProblem('model');
     }
   }
   const fc = blend(raw, Date.now());

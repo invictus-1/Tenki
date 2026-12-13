@@ -91,8 +91,10 @@ const S: Record<string, [string, string, string]> = {
   cancel: ['Cancel', 'キャンセル', '取消'],
   removed: ['Tenki has been removed.', 'Tenki を削除しました。', 'Tenki 已移除。'],
   removedSub: ['Thanks for trying it.', 'ご利用ありがとうございました。', '感谢使用。'],
+  leftPlaces: ["Your settings and saved places are still there. Tenki's data folder was only a link, and the folder it leads to was left alone.", '設定と保存した場所はまだ残っています。Tenki のデータフォルダーは別のフォルダーへのリンクで、リンク先はそのままにしました。', '设置和已保存的地点仍然存在。Tenki 的数据文件夹只是一个链接，它指向的文件夹没有改动。'],
+  leftProblems: ["Tenki's list of problems couldn't be deleted. It has no places in it.", 'Tenki の問題の記録を削除できませんでした。場所は含まれていません。', '无法删除 Tenki 的问题记录。其中不含任何地点。'],
   failed: ['Setup could not finish', 'セットアップを完了できませんでした', '安装未能完成'],
-  failedSub: ['Details are in %TEMP%\\tenki-setup.log.', '詳細は %TEMP%\\tenki-setup.log にあります。', '详情见 %TEMP%\\tenki-setup.log。'],
+  failedSub: ['How far it got is in %TEMP%\\tenki-setup.log.', 'どこまで進んだかは %TEMP%\\tenki-setup.log にあります。', '进行到哪一步，见 %TEMP%\\tenki-setup.log。'],
   's.target': ['Installing to {d}', 'インストール先: {d}', '安装到 {d}'],
   's.closing': ['Closing the running Tenki', '実行中の Tenki を終了しています', '正在关闭运行中的 Tenki'],
   's.unpacking': ['Unpacking Tenki ({d})', 'Tenki を展開しています ({d})', '正在解压 Tenki ({d})'],
@@ -120,7 +122,7 @@ let info: Info = { mode: 'install', version: '', theme: 'abyss', dir: '', existi
 let screen: Screen = 'intro';
 let theme = 'torii', pickedTheme = false, pickedLang = false; // with settings from before, only what was clicked is passed on
 const opts = { dir: '', autostart: true, desktop: false, removeData: false };
-let target = 0, shown = 0, steps: Step[] = [], finished = false, error = '';
+let target = 0, shown = 0, steps: Step[] = [], finished = false, error = '', left: string[] = [];
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 const THEMES = (themes as { id: string; name: string; night?: string }[]).filter((x) => !x.night);
@@ -206,7 +208,7 @@ function renderStage(): void {
       <p id="step" class="data-sm step"></p></section>`;
     paintProgress();
   } else if (screen === 'done') {
-    st.innerHTML = `<section class="pane">${hero(t(uninstall ? 'removed' : 'ready'), t(uninstall ? 'removedSub' : 'readySub'))}
+    st.innerHTML = `<section class="pane">${hero(t(uninstall ? 'removed' : 'ready'), left.length ? left.map((k) => t(k)).join(' ') : t(uninstall ? 'removedSub' : 'readySub'))}
       <div class="actions">${uninstall ? '' : `<button class="tk-btn big" data-act="launch">${t('open')}</button>`}<button class="tk-btn tk-btn--quiet big" data-act="quit">${t('close')}</button></div></section>`;
   } else {
     st.innerHTML = `<section class="pane"><div class="tk-alert" role="alert"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path fill-rule="evenodd" d="M10 1.5 19 17.5H1zM9 7v5h2V7zm0 6.5v2h2v-2z"/></svg><div><p class="label">${t('failed')}</p><p class="body">${esc(error)}</p></div></div>
@@ -248,7 +250,8 @@ async function run(cmd: 'install' | 'uninstall'): Promise<void> {
   go('working');
   prev = performance.now(); requestAnimationFrame(tickProgress);
   try {
-    await api.invoke(cmd, cmd === 'install' ? { opts: { dir: opts.dir, autostart: opts.autostart, desktop: opts.desktop, theme: !info.has_data || pickedTheme ? theme : '', lang: !info.has_data || pickedLang ? lang : '' } } : { removeData: opts.removeData });
+    const said = await api.invoke<string[] | null>(cmd, cmd === 'install' ? { opts: { dir: opts.dir, autostart: opts.autostart, desktop: opts.desktop, theme: !info.has_data || pickedTheme ? theme : '', lang: !info.has_data || pickedLang ? lang : '' } } : { removeData: opts.removeData });
+    left = said ?? [];
     target = 1; finished = true;
   } catch (e) { error = String(e); go('error'); }
 }

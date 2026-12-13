@@ -89,18 +89,93 @@ struct Launch {
 /// Progress for the interface: `key` names the step (the interface translates it), `detail` is a path or size.
 fn emit(app: Option<&AppHandle>, pct: f64, key: &'static str, detail: impl Into<String>) {
     let detail = detail.into();
-    write_log(&format!("{key} {detail}"));
+    write_log(key, None);
     if let Some(app) = app {
         let _ = app.emit("setup-step", Step { pct, key, detail });
     }
 }
 
-/// Every step and error also goes to %TEMP%\tenki-setup.log, for when something fails.
-fn write_log(line: &str) {
-    use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("tenki-setup.log")) {
-        let _ = writeln!(f, "[{}] {line}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
+/// The steps of this run, and Windows' number for what failed, go to %TEMP%\tenki-setup.log. Only words from this
+/// source: a folder's name can hold the person's. Each run begins a new file, which also takes away what 0.5.0 and
+/// older wrote. A file or link someone else put there is replaced, never written to.
+fn write_log(step: &'static str, number: Option<i32>) {
+    use std::{fs::{self, File}, io::Write, sync::{Mutex, PoisonError}};
+    static LOG: Mutex<Option<File>> = Mutex::new(None);
+    let mut log = LOG.lock().unwrap_or_else(PoisonError::into_inner);
+    if log.is_none() {
+        let path = std::env::temp_dir().join("tenki-setup.log");
+        let _ = fs::remove_file(&path);
+        *log = fs::OpenOptions::new().write(true).create_new(true).open(&path).ok();
+        if let Some(f) = log.as_mut() {
+            let _ = writeln!(f, "Tenki Setup {VERSION}");
+        }
     }
+    if let Some(f) = log.as_mut() {
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let _ = match number {
+            Some(n) => writeln!(f, "[{at}] {step}, Windows error {n}"),
+            None => writeln!(f, "[{at}] {step}"),
+        };
+    }
+}
+
+/// Windows' own number for what went wrong, without its text.
+fn error_number(e: &anyhow::Error) -> Option<i32> {
+    e.chain().find_map(|c| c.downcast_ref::<std::io::Error>().and_then(|e| e.raw_os_error()).or_else(|| c.downcast_ref::<windows::core::Error>().map(|e| e.code().0)))
+}
+
+// ---- careful with links and damaged programs ------------------------------------------
+
+/// Whether this runs with an administrator's rights. Tenki Setup never asks for them, but someone can start it that way.
+fn admin() -> bool {
+    unsafe { windows::Win32::UI::Shell::IsUserAnAdmin().as_bool() }
+}
+
+/// Every folder from `dir` down to `file` is a real one, not a link to somewhere else.
+fn no_links(dir: &Path, file: &Path) -> bool {
+    file.ancestors().skip(1).take_while(|d| d.starts_with(dir)).all(|d| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
+}
+
+/// Removes the list of problems from Tenki's data folder: its own three files and the folder, never whatever else
+/// is there. Run as administrator it doesn't go through a link, which anyone could have put there to lead it to a
+/// folder that isn't theirs. Without those rights a link is one the person made, to keep the folder on another drive.
+/// Says whether the list is gone.
+fn forget_problems(data: &Path, admin: bool) -> bool {
+    const FILES: [&str; 3] = ["problems.txt", "problems.tmp", "open.txt"];
+    let dir = data.join("Problems");
+    let gone = || FILES.iter().all(|f| std::fs::symlink_metadata(dir.join(f)).is_err());
+    if admin && !no_links(data, &dir.join(FILES[0])) {
+        return gone();
+    }
+    // Another program may be reading one of them, so this is tried for a moment.
+    for wait in [0, 250, 250, 500] {
+        std::thread::sleep(Duration::from_millis(wait));
+        for f in FILES {
+            let _ = std::fs::remove_file(dir.join(f));
+        }
+        if std::fs::remove_dir(&dir).is_ok() || !dir.exists() {
+            return true;
+        }
+    }
+    gone()
+}
+
+/// Runs `start`, which starts a program. If that program's file is damaged, Windows would show a box of its own and
+/// hold Setup up until someone closes it. This way the start just fails.
+fn quietly<T>(start: impl FnOnce() -> T) -> T {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetThreadErrorMode(mode: u32, before: *mut u32) -> i32;
+    }
+    const FAIL_CRITICAL_ERRORS: u32 = 0x0001;
+    const NO_OPEN_FILE_ERROR_BOX: u32 = 0x8000;
+    let mut before = 0;
+    let set = unsafe { SetThreadErrorMode(FAIL_CRITICAL_ERRORS | NO_OPEN_FILE_ERROR_BOX, &mut before) } != 0;
+    let result = start();
+    if set {
+        unsafe { SetThreadErrorMode(before, std::ptr::null_mut()) };
+    }
+    result
 }
 
 /// An install folder must be a plain absolute path on a drive (the folder picker can hand back virtual
@@ -212,7 +287,7 @@ fn stop_app(app: Option<&AppHandle>, dir: &Path, pct: f64) {
         return;
     }
     emit(app, pct, "closing", "");
-    let _ = std::process::Command::new(&exe).arg("--quit").spawn();
+    let _ = quietly(|| std::process::Command::new(&exe).arg("--quit").spawn());
     let started = Instant::now();
     while !running(&exe).is_empty() && started.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(150));
@@ -310,15 +385,15 @@ fn silent() -> i32 {
     let dir = home_dir();
     let was_open = !running(&dir.join(APP_EXE)).is_empty();
     let opts = Options { dir: dir.to_string_lossy().into_owned(), autostart: has_autostart(), desktop: has_desktop_icon(), theme: String::new(), lang: String::new() };
-    write_log(&format!("silent install {VERSION} into {dir:?}"));
+    write_log("silent install", None);
     let result = do_install(None, &opts);
     if was_open {
-        let _ = std::process::Command::new(dir.join(APP_EXE)).arg("--tray").spawn();
+        let _ = quietly(|| std::process::Command::new(dir.join(APP_EXE)).arg("--tray").spawn());
     }
     match result {
         Ok(()) => 0,
         Err(e) => {
-            write_log(&format!("FAILED: {e:#}"));
+            write_log("FAILED", error_number(&e));
             1
         }
     }
@@ -327,11 +402,10 @@ fn silent() -> i32 {
 #[tauri::command]
 async fn install(app: AppHandle, opts: Options) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        write_log(&format!("install {VERSION} into {:?}", opts.dir));
+        write_log("install", None);
         do_install(Some(&app), &opts).map_err(|e| {
-            let msg = format!("{e:#}");
-            write_log(&format!("FAILED: {msg}"));
-            msg
+            write_log("FAILED", error_number(&e));
+            format!("{e:#}")
         })
     })
     .await
@@ -432,27 +506,34 @@ fn patiently(mut f: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> 
 
 #[tauri::command]
 fn launch_app(app: AppHandle, dir: String) {
-    let _ = std::process::Command::new(PathBuf::from(dir).join(APP_EXE)).spawn();
+    let _ = quietly(|| std::process::Command::new(PathBuf::from(dir).join(APP_EXE)).spawn());
     app.exit(0);
 }
 
 #[tauri::command]
-async fn uninstall(app: AppHandle, remove_data: bool) -> Result<(), String> {
+async fn uninstall(app: AppHandle, remove_data: bool) -> Result<Vec<&'static str>, String> {
     let dir = app.state::<Launch>().dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        write_log(&format!("uninstall from {dir:?}, remove data: {remove_data}"));
+        write_log(if remove_data { "uninstall, also the settings" } else { "uninstall" }, None);
         do_uninstall(Some(&app), &dir, remove_data).map_err(|e| {
-            let msg = format!("{e:#}");
-            write_log(&format!("FAILED: {msg}"));
-            msg
+            write_log("FAILED", error_number(&e));
+            format!("{e:#}")
         })
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-fn do_uninstall(app: Option<&AppHandle>, dir: &Path, remove_data: bool) -> anyhow::Result<()> {
+/// Gives back what had to stay, as words the window knows.
+fn do_uninstall(app: Option<&AppHandle>, dir: &Path, remove_data: bool) -> anyhow::Result<Vec<&'static str>> {
+    let (admin, data, mut left) = (admin(), data_dir(), vec![]);
+    // Before anything is gone: as administrator nothing behind a link is deleted, and what stays would have no uninstaller.
+    if admin && dir.exists() && !no_links(dir, &dir.join(APP_EXE)) {
+        anyhow::bail!("{} is only a link to another folder, and with administrator rights nothing behind a link is deleted. Start this without those rights, or delete that folder yourself.", dir.display());
+    }
     stop_app(app, dir, 0.1);
+    // The list of problems is no setting worth keeping, and nothing would empty it any more.
+    let forgotten = data.as_ref().is_none_or(|d| forget_problems(d, admin));
     for lnk in shortcut_paths() {
         if std::fs::remove_file(&lnk).is_ok() {
             emit(app, 0.3, "removed", lnk.file_name().unwrap_or_default().to_string_lossy());
@@ -473,15 +554,25 @@ fn do_uninstall(app: Option<&AppHandle>, dir: &Path, remove_data: bool) -> anyho
     let _ = std::fs::remove_dir(dir);
     emit(app, 0.7, "removed", dir.display().to_string());
     if remove_data {
-        if let Some(data) = data_dir().filter(|d| d.exists()) {
+        if let Some(data) = data.filter(|d| d.exists()) {
+            // Of a link only the link goes, so what it leads to is still there.
+            if std::fs::symlink_metadata(&data).is_ok_and(|m| m.is_symlink()) {
+                left.push("leftPlaces");
+                if !forgotten {
+                    left.push("leftProblems");
+                }
+            }
             patiently(|| if data.exists() { std::fs::remove_dir_all(&data) } else { Ok(()) }).with_context(|| format!("deleting {}", data.display()))?;
             emit(app, 0.9, "removed", data.display().to_string());
         }
     } else {
+        if !forgotten {
+            left.push("leftProblems");
+        }
         emit(app, 0.9, "kept", "");
     }
     emit(app, 1.0, "done", "");
-    Ok(())
+    Ok(left)
 }
 
 #[tauri::command]
@@ -501,7 +592,7 @@ fn relaunch_from_temp(dir: &Path) -> bool {
     }
     let mut args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--uninstall").collect();
     args.extend(["--uninstall".into(), "--from-temp".into(), "--dir".into(), dir.to_string_lossy().into_owned()]);
-    std::process::Command::new(&temp).args(args).spawn().is_ok()
+    quietly(|| std::process::Command::new(&temp).args(args).spawn()).is_ok()
 }
 
 /// A running exe can't be deleted, but it can take a name that says it is left over.
@@ -558,4 +649,67 @@ fn main() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// A link in place of Tenki's data folder, or of the list's own, leads somewhere else.
+    #[test]
+    fn removing_the_problems_never_empties_another_folder() {
+        let root = std::env::temp_dir().join(format!("tenki-links-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (data, other) = (root.join("data"), root.join("other"));
+        let link = |at: &Path, to: &Path| assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(at).arg(to).output().unwrap().status.success());
+        let fill = |dir: &Path| {
+            fs::create_dir_all(dir.join("Problems")).unwrap();
+            for f in ["problems.txt", "open.txt"] {
+                fs::write(dir.join("Problems").join(f), "x").unwrap();
+            }
+        };
+        // As it is on every PC: the list goes, the settings stay.
+        fill(&data);
+        fs::write(data.join("settings"), "x").unwrap();
+        assert!(forget_problems(&data, true));
+        assert!(!data.join("Problems").exists() && data.join("settings").exists());
+        fs::remove_dir_all(&data).unwrap();
+        // The data folder is a link: an administrator's rights aren't used behind it.
+        fill(&other);
+        fs::write(other.join("Problems/theirs.txt"), "x").unwrap();
+        link(&data, &other);
+        assert!(fs::symlink_metadata(&data).unwrap().is_symlink());
+        assert!(!forget_problems(&data, true), "it says the list is still there");
+        assert!(other.join("Problems/problems.txt").exists());
+        // The person's own rights: the list goes, and nothing else.
+        assert!(forget_problems(&data, false));
+        assert!(!other.join("Problems/problems.txt").exists() && other.join("Problems/theirs.txt").exists());
+        // Not keeping the settings takes the link away, not what it leads to.
+        fs::remove_dir_all(&data).unwrap();
+        assert!(fs::symlink_metadata(&data).is_err() && other.join("Problems/theirs.txt").exists());
+        // The list's own folder is a link.
+        fill(&other);
+        fs::create_dir_all(&data).unwrap();
+        link(&data.join("Problems"), &other.join("Problems"));
+        assert!(!forget_problems(&data, true));
+        assert!(other.join("Problems/problems.txt").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_program_only_fails_to_start() {
+        let file = std::env::temp_dir().join(format!("tenki-damaged-{}.exe", std::process::id()));
+        fs::write(&file, b"MZ, and then nothing that could run").unwrap();
+        let started = quietly(|| std::process::Command::new(&file).spawn().map(drop));
+        fs::remove_file(&file).unwrap();
+        assert!(started.is_err());
+    }
+
+    #[test]
+    fn an_error_gives_its_number_only() {
+        let e = anyhow::Error::from(std::io::Error::from_raw_os_error(5)).context("writing C:\\Users\\Someone");
+        assert_eq!(error_number(&e), Some(5));
+        assert_eq!(error_number(&anyhow::anyhow!("no number")), None);
+    }
 }

@@ -5,6 +5,10 @@
 //! On Windows this side adds the taskbar tray widget: an icon that shows the temperature, opens the app
 //! on click, and keeps Tenki running when the window is closed. On Android it only provides location.
 
+mod problem_list;
+mod problems;
+mod trouble;
+
 #[cfg(desktop)]
 mod tray {
     use tauri::{
@@ -126,15 +130,16 @@ mod tray {
 
 /// GET an Open-Meteo address from Tenki's own process, returning `(status, body)`. The web view uses this when its
 /// own requests cannot connect at all, which can happen on Windows after the computer wakes from sleep.
-/// Only Open-Meteo addresses are allowed.
+/// Only Open-Meteo addresses are allowed. An error is only whether it took too long, and Windows' own number for it:
+/// its text would hold the address, and that says where the place is.
 #[cfg(desktop)]
 #[tauri::command]
-async fn fetch_text(url: String, timeout_ms: u64) -> Result<(u16, String), String> {
+async fn fetch_text(url: String, timeout_ms: u64) -> Result<(u16, String), (bool, i32)> {
     if !(url.starts_with("https://api.open-meteo.com/") || url.starts_with("https://geocoding-api.open-meteo.com/")) {
-        return Err("only Open-Meteo addresses are allowed".into());
+        return Err((false, 0));
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let tls = native_tls::TlsConnector::new().map_err(|e| e.to_string())?;
+        let tls = native_tls::TlsConnector::new().map_err(|e| failure(&e))?;
         let agent = ureq::AgentBuilder::new()
             .tls_connector(std::sync::Arc::new(tls))
             .redirects(0) // never follow an answer to another address
@@ -143,15 +148,29 @@ async fn fetch_text(url: String, timeout_ms: u64) -> Result<(u16, String), Strin
         match agent.get(&url).call() {
             Ok(res) => {
                 let status = res.status();
-                res.into_string().map(|body| (status, body)).map_err(|e| e.to_string())
+                res.into_string().map(|body| (status, body)).map_err(|e| failure(&e))
             }
             // Open-Meteo answers errors (a 429 for its limits, for example) with a JSON reason: pass it on.
             Err(ureq::Error::Status(status, res)) => Ok((status, res.into_string().unwrap_or_default())),
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(failure(&e)),
         }
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|_| (false, 0))?
+}
+
+/// Whether it took too long, and the first error number of Windows in there (0: none).
+#[cfg(desktop)]
+fn failure(e: &(dyn std::error::Error + 'static)) -> (bool, i32) {
+    let (mut late, mut number, mut next) = (false, 0, Some(e));
+    while let Some(e) = next {
+        if let Some(io) = e.downcast_ref::<std::io::Error>() {
+            late |= io.kind() == std::io::ErrorKind::TimedOut;
+            number = if number == 0 { io.raw_os_error().unwrap_or(0) } else { number };
+        }
+        next = e.source();
+    }
+    (late, number)
 }
 
 /// Close the app. On Android this is the "Leave" button of the prompt shown when back is pressed on the main screen.
@@ -191,7 +210,20 @@ fn web_visible(_w: &tauri::WebviewWindow, _visible: bool) {}
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_geolocation::init());
     #[cfg(mobile)]
-    let builder = builder.invoke_handler(tauri::generate_handler![quit]);
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        quit,
+        trouble::problem_log,
+        trouble::clear_problems,
+        trouble::record_problems,
+        trouble::ended_badly,
+        trouble::page_problem,
+        trouble::app_problem
+    ]);
+    #[cfg(mobile)]
+    let builder = builder.setup(|app| {
+        trouble::start(app);
+        Ok(())
+    });
 
     // TENKI_TEST_INSTANCE=1 lets a test copy run beside the installed one (used to measure CPU and GPU);
     // give it its own WEBVIEW2_USER_DATA_FOLDER too.
@@ -209,8 +241,24 @@ pub fn run() {
     let builder = builder
         // The sign-in entry is the "Tenki" value under HKCU\...\Run; Tenki Setup writes the same one.
         .plugin(tauri_plugin_autostart::Builder::new().args(["--tray"]).app_name("Tenki").build())
-        .invoke_handler(tauri::generate_handler![tray::set_tray, tray::first_run, tray::wants_settings, quit, fetch_text])
-        .setup(|app| Ok(tray::setup(app)?))
+        .invoke_handler(tauri::generate_handler![
+            tray::set_tray,
+            tray::first_run,
+            tray::wants_settings,
+            quit,
+            fetch_text,
+            trouble::problem_log,
+            trouble::clear_problems,
+            trouble::record_problems,
+            trouble::ended_badly,
+            trouble::page_problem,
+            trouble::app_problem
+        ])
+        .setup(|app| {
+            // First, so whatever fails from here on is noted.
+            trouble::start(app);
+            Ok(tray::setup(app)?)
+        })
         // Closing the window hides it; Tenki keeps running as the tray widget. Quit is in the tray menu.
         .on_window_event(|window, event| {
             use tauri::Manager;
@@ -231,5 +279,26 @@ pub fn run() {
             }
         });
 
-    builder.run(tauri::generate_context!()).expect("error while running Tenki");
+    builder.build(tauri::generate_context!()).expect("error while running Tenki").run(|_, event| {
+        if let tauri::RunEvent::Exit = event {
+            problems::finish();
+        }
+    });
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+    use super::failure;
+    use std::io::{Error, ErrorKind};
+
+    /// An address that fails says where a place is, so only numbers come back.
+    #[test]
+    fn a_failed_request_gives_no_text() {
+        assert_eq!(failure(&Error::from_raw_os_error(11001)), (false, 11001));
+        assert_eq!(failure(&Error::new(ErrorKind::TimedOut, "https://api.open-meteo.com/v1/forecast?latitude=35.01")), (true, 0));
+        // Nobody listens there, so nothing leaves this PC.
+        let e = ureq::get("http://127.0.0.1:9/?latitude=35.01").timeout(std::time::Duration::from_secs(5)).call().unwrap_err();
+        let (late, number) = failure(&e);
+        assert!(late || number != 0, "{e:?}");
+    }
 }

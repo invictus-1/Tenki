@@ -4,6 +4,7 @@
 // Settings, saved places and cached forecasts, all in localStorage so the first frame needs no network.
 import type { Forecast } from './blend';
 import { systemLang, type Lang } from './i18n';
+import { noteProblem } from './problems';
 import { LANDS } from './scenes';
 
 export interface Settings { lang: Lang; theme: string; temp: 'c' | 'f'; wind: 'kmh' | 'ms' | 'mph'; precip: 'mm' | 'in'; sky: 'on' | 'still' | 'off'; }
@@ -13,7 +14,7 @@ function read<T>(key: string, fallback: T): T {
   try { const s = localStorage.getItem(key); return s ? (JSON.parse(s) as T) : fallback; } catch { return fallback; }
 }
 function write(key: string, value: unknown): void {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or blocked: the app still works, uncached */ }
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { noteProblem('save'); /* storage full or blocked: the app still works, uncached */ }
 }
 
 const KNOWN = { lang: ['en', 'ja', 'zh'], theme: Object.keys(LANDS), temp: ['c', 'f'], wind: ['kmh', 'ms', 'mph'], precip: ['mm', 'in'], sky: ['on', 'still', 'off'] };
@@ -37,9 +38,12 @@ export function loadForecast(id: string): Forecast | null {
   return fc && fc.v === 3 && fc.hours?.length ? fc : null; // older caches lack rain and snow totals
 }
 export const saveForecast = (id: string, fc: Forecast): void => write(`tenki.fc.${id}`, fc);
-/** One forecast request, kept so Settings can show why updates fail. */
-export interface LogEntry { at: number; place: string; ok: boolean; ms: number; route: 'web' | 'native'; kind?: string; detail?: string; }
-export const loadLog = (): LogEntry[] => { const l = read<LogEntry[]>('tenki.log', []); return Array.isArray(l) ? l : []; };
-export const addLog = (e: LogEntry): void => write('tenki.log', [e, ...loadLog()].slice(0, 40));
+/** One forecast request, kept so Settings can show how updates go. Never for which place, nor an error's text: that can hold
+ *  the address, which says where the place is. `status` is the web's answer (503). */
+export interface LogEntry { at: number; ok: boolean; ms: number; route: 'web' | 'native'; kind?: string; status?: number; }
+export const loadLog = (): LogEntry[] => { const l = read<LogEntry[]>('tenki.updates', []); return Array.isArray(l) ? l : []; };
+export const addLog = (e: LogEntry): void => write('tenki.updates', [e, ...loadLog()].slice(0, 40));
+/** Up to 0.5.0 the log had the places' names in it. */
+export function dropOldLog(): void { try { localStorage.removeItem('tenki.log'); } catch { /* nothing to drop */ } }
 
 export function dropForecast(id: string): void { try { localStorage.removeItem(`tenki.fc.${id}`); } catch { /* nothing to drop */ } }
