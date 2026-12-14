@@ -570,7 +570,7 @@ dragScroll();
 
 // Sliding along the hours: the mouse over the ribbon, a tap, or the arrow keys while it has the focus.
 {
-  let frame = 0, leave = 0, x = 0, downX = 0, downAt = 0;
+  let hovering = false, frame = 0, leave = 0, x = 0, downX = 0, downAt = 0;
   const go = (): void => {
     frame = 0;
     const el = document.getElementById('strip');
@@ -581,13 +581,18 @@ dragScroll();
   const on = (e: Event): HTMLElement | null => (e.target as HTMLElement).closest?.<HTMLElement>('.ribbon') ?? null;
   document.addEventListener('pointermove', (e) => {
     if (e.pointerType !== 'mouse' || held) return;
-    if (on(e)) { clearTimeout(leave); leave = 0; x = e.clientX; if (!frame) frame = requestAnimationFrame(go); }
+    hovering = !!on(e);
+    if (hovering) { clearTimeout(leave); leave = 0; x = e.clientX; if (!frame) frame = requestAnimationFrame(go); }
     else if (picked !== null && !leave) leave = window.setTimeout(() => { leave = 0; if (!held) backNow(); }, 220);
   }, { passive: true });
-  document.documentElement.addEventListener('pointerleave', () => { if (!held) backNow(); });
-  document.addEventListener('pointerdown', (e) => { downX = e.clientX; downAt = on(e) ? e.timeStamp : 0; });
+  // A wheel or the glide after a drag moves the hours under a stationary mouse.
+  document.addEventListener('scroll', (e) => {
+    if (hovering && !held && picked !== null && !frame && on(e)) frame = requestAnimationFrame(go);
+  }, true);
+  document.documentElement.addEventListener('pointerleave', () => { hovering = false; if (!held) backNow(); });
+  document.addEventListener('pointerdown', (e) => { downX = e.clientX; downAt = e.button === 0 && on(e) ? e.timeStamp : 0; });
   document.addEventListener('pointerup', (e) => {
-    if (!on(e) || !downAt || Math.abs(e.clientX - downX) > 6 || e.timeStamp - downAt > 600) return;
+    if (e.button !== 0 || !on(e) || !downAt || Math.abs(e.clientX - downX) > 6 || e.timeStamp - downAt > 600) return;
     const was = held ? Math.round(picked ?? 0) : -1;
     x = e.clientX; held = true; go(); // a click or tap holds the hour
     if (Math.round(picked ?? 0) === was) { held = false; showMoment(); if (e.pointerType !== 'mouse') backNow(); } // the same one again lets go of it
@@ -597,9 +602,9 @@ dragScroll();
   document.addEventListener('keydown', (e) => {
     const el = on(e), step = { ArrowRight: 1, ArrowLeft: -1, PageDown: 24, PageUp: -24 }[e.key];
     if (!el) return;
-    if (e.key === 'Escape' || e.key === 'Home') { backNow(); el.scrollTo({ left: 0, behavior: 'smooth' }); return; }
+    if (e.key === 'Escape' || e.key === 'Home') { cancelAnimationFrame(frame); frame = 0; backNow(); el.scrollTo({ left: 0, behavior: 'smooth' }); return; }
     if (!step) return;
-    e.preventDefault(); held = true;
+    e.preventDefault(); cancelAnimationFrame(frame); frame = 0; held = true;
     picked = Math.min(+el.getAttribute('aria-valuemax')!, Math.max(0, Math.round(picked ?? 0) + step));
     showMoment();
     const at = picked * HW;
