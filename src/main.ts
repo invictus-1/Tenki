@@ -237,7 +237,7 @@ function dayDetail(fc: Forecast, d: Day): string {
 // Every hour of the forecast as one flowing line: temperature, the spread between the models around it, the chance of
 // rain, night and day, and below it the wind with its own scale. Sliding along it moves the whole app to that hour.
 const HW = 50, RT = 66, RB = 142, RH = 178; // an hour's width, the curve's top and bottom, the height
-const WT = RH + 20, WB = WT + 64, TH = WB + 4; // the wind's top and bottom under it, and the height of both together
+const WT = RH + 20, WB = WT + 64, TH = WB + 20; // the wind's top and bottom under it, and the height of both with the speeds below
 let ribbonY: (j: number) => number = () => RB, ribbonW: (j: number) => number = () => WB; // the curves' heights at hour j (fractions allowed), for the marker
 
 function ribbon(fc: Forecast, i: number): string {
@@ -263,7 +263,7 @@ function ribbon(fc: Forecast, i: number): string {
       marks += `<g class="rb-sun" transform="translate(${(x(j) + (minutes(s) % 60) * (HW / 60)).toFixed(1)} 0)"><line y1="50" y2="${RH - 34}"/><path d="${rise ? 'M-5,0a5,5 0 0 1 10,0zM0,-8v-4M-7.500,-5.500l-2.500,-2.500M7.500,-5.500l2.500,-2.500' : 'M-5,0a5,5 0 0 1 10,0zM0,-13v5M-2.800,-10.500l2.800,2.800 2.800,-2.800'}" transform="translate(0 ${RH - 18})"/></g>`;
     }
     const label = first ? `<b class="label" data-day="${date}">${weekday(date)}</b>` : `<span class="${j ? 'data-sm' : 'caption'}">${j ? h.time.slice(11, 13) : t('now')}</span>`;
-    cells += `<div class="rb-hour">${label}${scene(h.kind, 26)}<span class="data" style="top:${(yOf(h.temp) - 23).toFixed(0)}px">${deg(h.temp)}</span>${p >= 10 ? `<span class="data-sm rb-pop">${p}%</span>` : ''}</div>`;
+    cells += `<div class="rb-hour">${label}${scene(h.kind, 26)}<span class="data" style="top:${(yOf(h.temp) - 23).toFixed(0)}px">${deg(h.temp)}</span>${p >= 10 ? `<span class="data-sm rb-pop">${p}%</span>` : ''}<span class="data-sm rb-blow" style="top:${WB + 4}px"><svg viewBox="0 0 12 12" aria-hidden="true" style="transform:rotate(${(h.dir + 180) % 360}deg)"><path d="M6 11V1.500M2.300 5.200 6 1.500l3.700 3.700"/></svg>${wind(h.wind)}</span></div>`;
   });
   const bars = hs.map((h, j) => (h.pop >= 8 ? `<rect x="${x(j) - 15}" y="${(RH - 16 - h.pop * 0.3).toFixed(1)}" width="30" height="${(h.pop * 0.3).toFixed(1)}" rx="3"/>` : '')).join('');
   const blow = curve(hs.map((h, j): [number, number] => [x(j), air.y(h.wind)])), gusts = curve(hs.map((h, j): [number, number] => [x(j), air.y(gustOf(h))]));
@@ -274,11 +274,11 @@ function ribbon(fc: Forecast, i: number): string {
         <g class="rb-night">${nights}</g><path fill="url(#heat2)" d="${curve(pts)}L${x(n - 1)},${RH - 14}L${x(0)},${RH - 14}Z"/><g class="rb-rain">${bars}</g>${marks}<path class="rb-band" d="${band}"/><path class="rb-line" stroke="url(#heat)" d="${curve(pts)}"/>${lane}</svg>
       ${cells}<div class="rb-at" id="at" aria-hidden="true"><i></i></div>
     </div></div>
-    <div class="wind-side data-sm" aria-hidden="true"><span class="wind-name" style="top:${RH + 2}px"><b>${t('wind')}</b> ${windUnit()}<i></i>${t('gustLine')}</span><span class="wind-scale" style="top:${WT - 8}px;height:${TH - WT + 8}px">${air.marks.map(([v, y]) => `<span class="wind-at" style="top:${(y - WT + 8).toFixed(1)}px">${v}</span>`).join('')}</span></div></section>`;
+    <div class="wind-side data-sm" aria-hidden="true"><span class="wind-name" id="lane" style="top:${RH + 2}px"></span><span class="wind-scale" style="top:${WT - 8}px;height:${TH - WT + 8}px">${air.marks.map(([v, y]) => `<span class="wind-at" style="top:${(y - WT + 8).toFixed(1)}px">${v}</span>`).join('')}</span></div></section>`;
 }
 
 // ---------- the moment the app shows ----------
-/** An hour picked on the ribbon, counted from now (fractions allowed); null is now. `held` stays until told otherwise. */
+/** An hour picked on the ribbon, counted from now (fractions allowed); null is now. `held` by a click, it stays until the next click somewhere else. */
 let picked: number | null = null, held = false, shownKey = '';
 
 /** Where the sun is and what the weather is doing at a minute of a day; honours a preview chosen in Settings. */
@@ -351,6 +351,7 @@ function showMoment(): void {
     !live ? `<span>${t('chance', { v: pop5(h.pop) })}</span>` : !day ? '' : wet.length ? `<span>${wet.join(' ')} ${t('today')}</span>` : `<span>${t('dryToday')}</span>`,
   ].join(''));
   put('wind-text', `${t('wind')} ${wind(h.wind)} ${WIND[settings.wind][1]}`);
+  put('lane', `<b>${t('wind')} ${wind(h.wind)}</b> ${windUnit()}<i></i>${t('gusts', { v: wind(gustOf(h)) })}`);
   turnArrow(h.dir + 180);
   put('tiles', tiles(fc, j, h, day, live));
   $('strip').setAttribute('aria-valuenow', String(live ? 0 : j - i));
@@ -587,8 +588,12 @@ dragScroll();
   document.addEventListener('pointerdown', (e) => { downX = e.clientX; downAt = on(e) ? e.timeStamp : 0; });
   document.addEventListener('pointerup', (e) => {
     if (!on(e) || !downAt || Math.abs(e.clientX - downX) > 6 || e.timeStamp - downAt > 600) return;
+    const was = held ? Math.round(picked ?? 0) : -1;
     x = e.clientX; held = true; go(); // a click or tap holds the hour
+    if (Math.round(picked ?? 0) === was) { held = false; showMoment(); if (e.pointerType !== 'mouse') backNow(); } // the same one again lets go of it
   });
+  // So does a click anywhere else, or the hours would never follow the mouse again. Not one from the keyboard (detail 0).
+  document.addEventListener('click', (e) => { if (held && e.detail && !downAt && !on(e)) backNow(); });
   document.addEventListener('keydown', (e) => {
     const el = on(e), step = { ArrowRight: 1, ArrowLeft: -1, PageDown: 24, PageUp: -24 }[e.key];
     if (!el) return;

@@ -56,7 +56,6 @@ const S: Record<string, [string, string, string]> = {
   rainIn: ['rain in {a} of {n} models', '{n}モデル中{a}が雨', '{n} 个模型中 {a} 个有雨'],
   wind: ['Wind', '風', '风'],
   gusts: ['gusts {v}', '最大瞬間 {v}', '阵风 {v}'],
-  gustLine: ['gusts', '最大瞬間', '阵风'],
   humidity: ['Humidity', '湿度', '湿度'],
   dew: ['Dew point {v}', '露点 {v}', '露点 {v}'],
   uv: ['UV index', 'UV指数', '紫外线指数'],

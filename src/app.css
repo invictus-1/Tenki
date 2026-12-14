@@ -80,13 +80,15 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
 .ribbon::-webkit-scrollbar { display: none; }
 .ribbon.dragging { cursor: grabbing; }
 .ribbon.dragging .rb-in { pointer-events: none; }
-.rb-in { position: relative; display: flex; height: 266px; margin: 8px 0 6px; }
+.rb-in { position: relative; display: flex; height: 282px; margin: 8px 0 6px; }
 .rb-in > svg { position: absolute; inset: 0; display: block; }
 .rb-hour { position: relative; flex: 0 0 50px; display: flex; flex-direction: column; align-items: center; gap: 1px; height: 178px; }
 .rb-hour > :first-child { height: 18px; line-height: 18px; color: var(--ink-muted); white-space: nowrap; }
 .rb-hour > b:first-child { color: var(--accent); }
 .rb-hour > .data { position: absolute; padding-left: 4px; font-weight: 600; }
 .rb-hour .rb-pop { position: absolute; bottom: 0; color: var(--ink-muted); letter-spacing: 0; }
+.rb-hour .rb-blow { position: absolute; display: flex; align-items: center; gap: 3px; height: 14px; line-height: 14px; color: var(--ink); letter-spacing: 0; }
+.rb-blow svg { width: 9px; height: 9px; fill: none; stroke: var(--ink-muted); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .rb-night { fill: var(--ink); opacity: .05; }
 :root:is([data-theme="daybreak"], [data-theme="sakura"], [data-theme="momiji"], [data-theme="sumi"]) .rb-night { opacity: .07; }
 .rb-day { stroke: var(--line-strong); stroke-width: 1; opacity: .5; }
