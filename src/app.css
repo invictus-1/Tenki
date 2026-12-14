@@ -365,3 +365,8 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
 html.android { --safe-bottom: max(env(safe-area-inset-bottom, 0px), 48px); }
 /* Pale glass needs more body than dark glass. */
 :root:is([data-theme="daybreak"], [data-theme="sakura"], [data-theme="momiji"], [data-theme="sumi"]) .tk-card { background: color-mix(in srgb, var(--surface) 82%, transparent); }
+
+/* Summer's white, small type crosses a sunlit cloud. Keep its blue shadow close to the letters. */
+:root[data-theme="daybreak"]:not(.no-view) .hero-meta {
+  text-shadow: 0 0 1px var(--scrim), 0 1px 2px var(--scrim), 0 0 5px var(--scrim), var(--halo);
+}
