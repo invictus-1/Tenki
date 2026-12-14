@@ -12,3 +12,9 @@ export function windScale(max: number, least: number): { top: number; marks: num
   const top = Math.max(max, least), step = [1, 2, 5, 10, 20, 50, 100].find((s) => top / s < 6) ?? 200;
   return { top, marks: Array.from({ length: Math.floor(top / step) }, (_, k) => (k + 1) * step) };
 }
+
+/** A missing gust is stored as zero. A peak below the steady wind cannot describe this period. */
+export function peakGust(hours: { wind: number; gust: number }[]): number | null {
+  const peak = Math.max(...hours.map((h) => h.gust));
+  return hours.length && hours.every((h) => peak >= h.wind) ? peak : null;
+}

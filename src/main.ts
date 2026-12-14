@@ -19,7 +19,7 @@ import './app.css';
 import './ds/bundle.js';
 import themes from './ds/themes.json';
 import { version as VERSION } from '../package.json';
-import { STRONG, WINDY, windScale } from './wind';
+import { STRONG, WINDY, peakGust, windScale } from './wind';
 import { agreement, current, ended, isWet, nowIndex, MODELS, type Day, type Forecast, type Hour, type Kind } from './blend';
 import { fetchForecast, FetchError, locate, searchPlaces, type FailKind, type Trip } from './api';
 import { compass, LANGS, setLang, t, weekday } from './i18n';
@@ -83,6 +83,10 @@ const wind = (kmh: number): number => Math.round(kmh * WIND[settings.wind][0]);
 const windUnit = (): string => WIND[settings.wind][1];
 /** Gusts for the graphs: a forecast without them must not draw a line below the wind. */
 const gustOf = (h: Hour): number => Math.max(h.wind, h.gust);
+const gustText = (hs: Hour[]): string => {
+  const peak = peakGust(hs);
+  return t('gusts', { v: peak === null ? '—' : wind(peak) });
+};
 /** The scale beside a wind graph, in the chosen unit, and the height of a speed (km/h) between `bottom` and `top`. */
 function windAxis(hs: Hour[], top: number, bottom: number): { marks: [number, number][]; y: (kmh: number) => number } {
   const f = WIND[settings.wind][0], s = windScale(Math.max(...hs.map(gustOf)) * f, 25 * f);
@@ -193,7 +197,7 @@ function windChart(hs: Hour[]): string {
   if (n < 12) return '';
   const W = 480, H = 120, { marks, y } = windAxis(hs, 8, H - 2);
   const line = (v: (h: Hour) => number): string => hs.map((h, j) => `${j ? 'L' : 'M'}${((j / (n - 1)) * W).toFixed(1)} ${y(v(h)).toFixed(1)}`).join('');
-  const most = wind(Math.max(...hs.map((h) => h.wind))), gust = t('gusts', { v: wind(Math.max(...hs.map((h) => h.gust))) });
+  const most = wind(Math.max(...hs.map((h) => h.wind))), gust = gustText(hs);
   const ticks = hs.map((h, j) => (j && j < n - 1 && +h.time.slice(11, 13) % 3 === 0 ? `<span style="left:${((j / (n - 1)) * 100).toFixed(1)}%">${h.time.slice(11, 13)}</span>` : '')).join('');
   return `<section class="chart">
     <div class="tk-conf__head"><span class="label">${t('wind')}</span><span class="data tk-muted">${most} ${windUnit()} · ${gust}</span></div>
@@ -219,7 +223,7 @@ function dayDetail(fc: Forecast, d: Day): string {
   const stats = [
     stat(t('feelsLabel'), `${deg(Math.min(...feels))} – ${deg(Math.max(...feels))}`),
     stat(t('precip'), wetParts(d).join(' ') || amt(0, 'rain'), t('chance', { v: pop5(d.pop) })),
-    stat(t('wind'), `${wind(windiest.wind)} ${WIND[settings.wind][1]} ${compass(windiest.dir)}`, t('gusts', { v: wind(Math.max(...hs.map((h) => h.gust))) })),
+    stat(t('wind'), `${wind(windiest.wind)} ${WIND[settings.wind][1]} ${compass(windiest.dir)}`, gustText(hs)),
     stat(t('humidity'), `${Math.round(hs.reduce((s, h) => s + h.hum, 0) / hs.length)}%`, t('dew', { v: deg(hs.reduce((s, h) => s + h.dew, 0) / hs.length) })),
     d.uv != null ? stat(t('uv'), String(Math.round(d.uv)), uvLevel(d.uv)) : '',
     d.sunrise && d.sunset ? stat(t('daylight'), `${hhmm(d.sunrise)} – ${hhmm(d.sunset)}`, t('dur', { h: Math.floor(light / 60), m: light % 60 })) : '',
@@ -351,7 +355,7 @@ function showMoment(): void {
     !live ? `<span>${t('chance', { v: pop5(h.pop) })}</span>` : !day ? '' : wet.length ? `<span>${wet.join(' ')} ${t('today')}</span>` : `<span>${t('dryToday')}</span>`,
   ].join(''));
   put('wind-text', `${t('wind')} ${wind(h.wind)} ${WIND[settings.wind][1]}`);
-  put('lane', `<b>${t('wind')} ${wind(h.wind)}</b> ${windUnit()}<i></i>${t('gusts', { v: wind(gustOf(h)) })}`);
+  put('lane', `<b>${t('wind')} ${wind(h.wind)}</b> ${windUnit()}<i></i>${gustText([h])}`);
   turnArrow(h.dir + 180);
   put('tiles', tiles(fc, j, h, day, live));
   $('strip').setAttribute('aria-valuenow', String(live ? 0 : j - i));
@@ -393,7 +397,7 @@ function tiles(fc: Forecast, i: number, h: Hour, day: Day | undefined, live: boo
   const prA = Math.max(-125, Math.min(125, ((h.pres - 1013) / 40) * 125));
   const press = `<path class="g-tick" d="${ticks(21, -125, 125, 38, 4)}${ticks(5, -125, 125, 38, 8)}"/><path class="g-arc g-accent" d="${arc(26, Math.min(0, prA), Math.max(0.5, prA))}"/><path class="g-hand" d="M40,40L${polar(28, prA)}"/><circle class="g-main" cx="40" cy="40" r="4.500"/>`;
   const out = [
-    tile(t('wind'), String(wind(h.wind)), WIND[settings.wind][1], `${compass(h.dir)}, ${t('gusts', { v: wind(h.gust) })}`, vane),
+    tile(t('wind'), String(wind(h.wind)), WIND[settings.wind][1], `${compass(h.dir)}, ${gustText([h])}`, vane),
     tile(t('humidity'), String(h.hum), '%', t('dew', { v: deg(h.dew) }), `<clipPath id="drop"><path d="${DROPLET}"/></clipPath><g clip-path="url(#drop)">${water(72 - h.hum * 0.58)}</g><path class="g-rim" d="${DROPLET}"/>`),
     tile(t('uv'), h.uv === null ? '–' : String(Math.round(uv)), '', h.uv === null ? '' : live && day?.uv != null ? t('peakToday', { l: uvLevel(uv), v: Math.round(day.uv) }) : uvLevel(uv), uvArt),
     tile(t('pressure'), String(h.pres), 'hPa', t(later > 1 ? 'rising' : later < -1 ? 'falling' : 'steady'), press),
