@@ -229,10 +229,42 @@ fn check_dir(dir: &str) -> anyhow::Result<PathBuf> {
     let d = dir.trim().trim_matches('"');
     let p = PathBuf::from(d);
     let bad = d.chars().skip(2).any(|c| matches!(c, '<' | '>' | '"' | '|' | '?' | '*' | ':')) || d.starts_with("::");
-    if d.is_empty() || !p.is_absolute() || bad {
+    if d.is_empty() || p.file_name().is_none() || !direct(&p) || bad {
         anyhow::bail!("Tenki can't be installed in \"{d}\". Pick a normal folder on a drive, for example {}.", default_dir().display());
     }
     Ok(p)
+}
+
+fn registered(dir: &Path) -> bool {
+    dir.file_name().is_some() && direct(dir) &&
+        reg::get(uninstall_key(), "InstallLocation").is_some_and(|s| Path::new(s.trim_matches('"')) == dir)
+}
+
+fn put_file(path: &Path, mut input: impl std::io::Read) -> anyhow::Result<()> {
+    if !direct(path) { anyhow::bail!("Choose a folder without links."); }
+    let parent = path.parent().context("Missing install folder")?;
+    let tick = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+    let tmp = parent.join(format!("tenki-{}-{tick}.new", std::process::id()));
+    let mut out = std::fs::File::create_new(&tmp)?;
+    std::io::copy(&mut input, &mut out)?;
+    out.sync_all()?;
+    drop(out);
+    patiently(|| std::fs::rename(&tmp, path))?;
+    Ok(())
+}
+
+#[test]
+fn staging_preserves_a_preexisting_neighbor() -> anyhow::Result<()> {
+    use std::io::Write;
+    let tick = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+    let dir = std::env::temp_dir().join(format!("tenki-stage-{tick}"));
+    std::fs::create_dir(&dir)?;
+    let old = dir.join("tenki.exe.new");
+    std::fs::File::create_new(&old)?.write_all(b"unrelated")?;
+    put_file(&dir.join("sample.bin"), &b"complete"[..])?;
+    assert_eq!(std::fs::read(old)?, b"unrelated");
+    assert_eq!(std::fs::read(dir.join("sample.bin"))?, b"complete");
+    Ok(())
 }
 
 fn default_dir() -> PathBuf {
@@ -437,7 +469,7 @@ fn silent(open: bool) -> i32 {
         if result.is_ok() {
             let _ = quietly(|| app_command(&dir.join(APP_EXE)).spawn());
         }
-    } else if was_open {
+    } else if was_open && result.is_ok() {
         let _ = quietly(|| app_command(&dir.join(APP_EXE)).arg("--tray").spawn());
     }
     match result {
@@ -472,15 +504,13 @@ fn do_install(app: Option<&AppHandle>, o: &Options) -> anyhow::Result<()> {
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let exe = dir.join(APP_EXE);
     let bytes = miniz_oxide::inflate::decompress_to_vec(PAYLOAD).map_err(|e| anyhow::anyhow!("the installer is damaged: {e:?}"))?;
-    let tmp = dir.join("tenki.exe.new");
-    std::fs::write(&tmp, &bytes).with_context(|| format!("writing {}", tmp.display()))?;
-    patiently(|| std::fs::rename(&tmp, &exe)).with_context(|| format!("replacing {} (is Tenki still running?)", exe.display()))?;
+    put_file(&exe, bytes.as_slice()).with_context(|| format!("replacing {} (is Tenki still running?)", exe.display()))?;
     emit(app, 0.45, "written", APP_EXE);
 
     let me = std::env::current_exe()?;
     let uninstaller = dir.join(UNINSTALL_EXE);
     if me != uninstaller {
-        std::fs::copy(&me, &uninstaller).with_context(|| format!("writing {}", uninstaller.display()))?;
+        put_file(&uninstaller, std::fs::File::open(&me)?).with_context(|| format!("writing {}", uninstaller.display()))?;
     }
     emit(app, 0.55, "written", UNINSTALL_EXE);
 
@@ -528,7 +558,7 @@ fn do_install(app: Option<&AppHandle>, o: &Options) -> anyhow::Result<()> {
         reg::delete_value(run_key(), RUN_VALUE);
     }
     // Moved to another folder: the old copy goes, or both would be there.
-    if let Some(old) = before.filter(|old| old.is_absolute() && old.join(APP_EXE).is_file() && !same_folder(old, &dir)) {
+    if let Some(old) = before.filter(|old| direct(&old.join(APP_EXE)) && old.file_name().is_some() && old.join(UNINSTALL_EXE).is_file() && direct(&old.join(UNINSTALL_EXE)) && old.join(APP_EXE).is_file() && !same_folder(old, &dir)) {
         stop_app(app, &old, 0.95);
         for name in [APP_EXE, UNINSTALL_EXE] {
             let _ = patiently(|| std::fs::remove_file(old.join(name)));
@@ -556,7 +586,9 @@ fn patiently(mut f: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> 
 
 #[tauri::command]
 fn launch_app(app: AppHandle, dir: String) {
-    let _ = quietly(|| app_command(&PathBuf::from(dir).join(APP_EXE)).spawn());
+    let dir = PathBuf::from(dir);
+    if !registered(&dir) || !direct(&dir.join(APP_EXE)) { return; }
+    let _ = quietly(|| app_command(&dir.join(APP_EXE)).spawn());
     app.exit(0);
 }
 
@@ -577,9 +609,8 @@ async fn uninstall(app: AppHandle, remove_data: bool) -> Result<Vec<&'static str
 /// Gives back what had to stay, as words the window knows.
 fn do_uninstall(app: Option<&AppHandle>, dir: &Path, remove_data: bool) -> anyhow::Result<Vec<&'static str>> {
     let (admin, data, mut left) = (admin(), data_dir(), vec![]);
-    // Before anything is gone: as administrator nothing behind a link is deleted, and what stays would have no uninstaller.
-    if admin && dir.exists() && !no_links(dir, &dir.join(APP_EXE)) {
-        anyhow::bail!("{} is only a link to another folder, and with administrator rights nothing behind a link is deleted. Start this without those rights, or delete that folder yourself.", dir.display());
+    if !registered(dir) || !direct(&dir.join(APP_EXE)) || !direct(&dir.join(UNINSTALL_EXE)) {
+        anyhow::bail!("Tenki cannot confirm its installation folder. Check the folder before trying again.");
     }
     stop_app(app, dir, 0.1);
     // The list of problems is no setting worth keeping, and nothing would empty it any more.
@@ -642,13 +673,20 @@ fn quit(app: AppHandle) {
 // ---- start -------------------------------------------------------------------------------
 
 /// The uninstaller can't delete itself while running from the install folder, so it hands over to a
-/// copy in %TEMP%, which deletes itself shortly after it exits.
+/// copy in %TEMP%, which steps aside at exit.
 fn relaunch_from_temp(dir: &Path) -> bool {
     let Ok(me) = std::env::current_exe() else { return false };
-    let temp = std::env::temp_dir().join(format!("tenki-uninstall-{}.exe", std::process::id()));
-    if std::fs::copy(&me, &temp).is_err() {
-        return false;
-    }
+    if !registered(dir) { return false; }
+    let Ok(stamp) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else { return false };
+    let temp = std::env::temp_dir().join(format!("tenki-uninstall-{}-{}.exe", std::process::id(), stamp.as_nanos()));
+    if !direct(&temp) { return false; }
+    let Ok(bytes) = std::fs::read(&me) else { return false };
+    let Ok(mut copy) = std::fs::File::create_new(&temp) else { return false };
+    if std::io::Write::write_all(&mut copy, &bytes).is_err() { return false; }
+    drop(copy);
+    use std::os::windows::fs::OpenOptionsExt;
+    let Ok(_held) = std::fs::OpenOptions::new().read(true).share_mode(1).open(&temp) else { return false };
+    if !direct(&temp) || std::fs::read(&temp).ok().as_ref() != Some(&bytes) { return false; }
     let mut args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--uninstall").collect();
     args.extend(["--uninstall".into(), "--from-temp".into(), "--dir".into(), dir.to_string_lossy().into_owned()]);
     quietly(|| std::process::Command::new(&temp).args(args).spawn()).is_ok()
@@ -657,7 +695,14 @@ fn relaunch_from_temp(dir: &Path) -> bool {
 /// A running exe can't be deleted, but it can take a name that says it is left over.
 fn step_aside() {
     if let Ok(me) = std::env::current_exe() {
-        let _ = std::fs::rename(me, std::env::temp_dir().join(format!("tenki-uninstalled-{}.tmp", std::process::id())));
+        if me.parent() != Some(std::env::temp_dir().as_path()) ||
+            !me.file_name().and_then(|s| s.to_str()).is_some_and(|n| n.starts_with("tenki-uninstall-")) {
+            return;
+        }
+        let aside = me.with_extension("tmp");
+        if std::fs::symlink_metadata(&aside).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            let _ = std::fs::rename(me, aside);
+        }
     }
 }
 
@@ -708,7 +753,7 @@ fn main() {
         .expect("error while starting Tenki Setup")
         .run(move |_app, event| {
             if let tauri::RunEvent::Exit = event {
-                if from_temp {
+                if uninstalling && from_temp {
                     step_aside();
                 }
             }
