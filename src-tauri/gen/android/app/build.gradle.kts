@@ -28,6 +28,8 @@ android {
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
+            // TENKI_TEST_COPY=1: a test copy (app.tenki.weather.test) beside the real Tenki, with its own data.
+            if (System.getenv("TENKI_TEST_COPY") != null) applicationIdSuffix = ".test"
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
