@@ -13,13 +13,20 @@ function raw(hours, per) {
     hourly.time.push(`2026-11-${String(10 + Math.floor(i / 24)).padStart(2, '0')}T${String(i % 24).padStart(2, '0')}:00`);
     MODELS.forEach((m, mi) => {
       const v = per(mi, i);
-      for (const [k, d] of Object.entries({ temperature_2m: null, apparent_temperature: null, precipitation_probability: null, precipitation: null, snowfall: null, weather_code: null, wind_direction_10m: null, is_day: i % 24 >= 6 && i % 24 < 17 ? 1 : 0 })) {
+      for (const [k, d] of Object.entries({ temperature_2m: null, apparent_temperature: null, precipitation_probability: null, precipitation: null, snowfall: null, weather_code: null, wind_direction_10m: null, wind_gusts_10m: null, is_day: i % 24 >= 6 && i % 24 < 17 ? 1 : 0 })) {
         (hourly[`${k}_${m.id}`] ??= []).push(v ? (v[k] ?? d) : k === 'is_day' ? d : null);
       }
     });
   }
   return { utc_offset_seconds: 32400, timezone: 'Asia/Tokyo', hourly, daily: { time: ['2026-11-10', '2026-11-11'], sunrise_ecmwf_ifs025: ['2026-11-10T06:11', '2026-11-11T06:12'], sunset_ecmwf_ifs025: ['2026-11-10T16:37', '2026-11-11T16:36'] } };
 }
+
+test('v3 preserves measured calm and missing gusts separately after a cache round trip', () => {
+  const fc = blend(raw(24, (_, i) => ({ temperature_2m: 12, wind_gusts_10m: i === 0 ? null : 0 })), 0);
+  const copy = JSON.parse(JSON.stringify(fc));
+  assert.equal(copy.v, 3);
+  assert.deepEqual(copy.hours.slice(0, 2).map(h => [h.gust, h.hasGust]), [[0, false], [0, true]]);
+});
 
 test('median ignores one wild model', () => {
   assert.equal(median([10, 10, 11, 10, 25]), 10);

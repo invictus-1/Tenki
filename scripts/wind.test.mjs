@@ -21,10 +21,14 @@ test('every speed fits, with one to five round lines', () => {
 
 test('a missing or inconsistent gust is not a measured speed', async () => {
   const { peakGust } = await import('../src/wind.ts');
-  const calm = { wind: 0, gust: 0 }, missing = { wind: 23, gust: 0 }, low = { wind: 19, gust: 17 };
+  const calm = { wind: 0, gust: 0, hasGust: true }, missing = { wind: 23, gust: 0 }, low = { wind: 19, gust: 17 };
   assert.equal(peakGust([missing]), null);
   assert.equal(peakGust([low]), null);
   assert.equal(peakGust([calm]), 0);
+  assert.equal(peakGust([{ wind: 0, gust: 0, hasGust: false }]), null);
+  assert.equal(peakGust([{ wind: 0, gust: 0 }]), null);
+  assert.equal(peakGust([{ wind: 0, gust: 8 }]), 8);
+  assert.equal(peakGust([{ wind: 0, gust: 0, hasGust: false }, calm]), 0);
   assert.equal(peakGust([missing, { wind: 17, gust: 20 }]), null);
   assert.equal(peakGust([missing, { wind: 17, gust: 32 }]), 32);
 });

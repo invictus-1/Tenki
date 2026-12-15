@@ -13,8 +13,9 @@ export function windScale(max: number, least: number): { top: number; marks: num
   return { top, marks: Array.from({ length: Math.floor(top / step) }, (_, k) => (k + 1) * step) };
 }
 
-/** A missing gust is stored as zero. A peak below the steady wind cannot describe this period. */
-export function peakGust(hours: { wind: number; gust: number }[]): number | null {
-  const peak = Math.max(...hours.map((h) => h.gust));
-  return hours.length && hours.every((h) => peak >= h.wind) ? peak : null;
+/** A zero in an old cache is ambiguous. Show a dash until the next forecast. */
+export function peakGust(hours: { wind: number; gust: number; hasGust?: boolean }[]): number | null {
+  const readings = hours.filter((h) => h.hasGust ?? (h.gust > 0));
+  const peak = Math.max(...readings.map((h) => h.gust));
+  return readings.length && hours.every((h) => peak >= h.wind) ? peak : null;
 }

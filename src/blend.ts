@@ -42,6 +42,7 @@ export interface Hour {
   isDay: boolean;
   wind: number;       // km/h
   gust: number;
+  hasGust?: boolean; // v3 caches written before this flag cannot tell an absent gust from zero
   dir: number;        // degrees
   hum: number;
   dew: number;
@@ -163,11 +164,12 @@ export function blend(raw: any, fetchedAt: number): Forecast {
     else if (!WET.includes(base) && pop >= 60 && wetBases.length) base = mostCommon(wetBases)!;
 
     const dirs = nums(col('wind_direction_10m', i));
+    const gust = med('wind_gusts_10m', i);
     hours.push({
       time: times[i], temp: r1(tMed), feels: r1(med('apparent_temperature', i) ?? tMed), pop, precip: a.length ? r2(mean(a)) : 0,
       snow: ((sn) => (sn.length ? r2(mean(sn)) : 0))(nums(col('snowfall', i))),
       kind: toKind(base, isDay), isDay,
-      wind: Math.round(med('wind_speed_10m', i) ?? 0), gust: Math.round(med('wind_gusts_10m', i) ?? 0), dir: dirs.length ? circularMean(dirs) : 0,
+      wind: Math.round(med('wind_speed_10m', i) ?? 0), gust: Math.round(gust ?? 0), hasGust: gust !== null, dir: dirs.length ? circularMean(dirs) : 0,
       hum: Math.round(med('relative_humidity_2m', i) ?? 0), dew: r1(med('dew_point_2m', i) ?? 0), pres: Math.round(med('pressure_msl', i) ?? 0),
       uv: med('uv_index', i), spread: r1(spread), has, wet, dev: temps.map((v) => (v === null ? null : r1(v - tMed))),
     });
