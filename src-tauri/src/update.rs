@@ -10,7 +10,8 @@
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -184,10 +185,13 @@ fn signature(asset: &Asset) -> Result<String, String> {
         })
 }
 
-fn download(asset: &Asset, to: &Path, mut progress: impl FnMut(u64, u64)) -> Result<(), String> {
+fn download(asset: &Asset, mut progress: impl FnMut(u64, u64)) -> Result<Vec<u8>, String> {
+    if !verifiable(asset) {
+        return Err("unsigned".into());
+    }
     let resp = agent()?.get(&asset.url).call().map_err(|e| reason(Problem::UpdateDownload, e))?;
-    let part = to.with_extension("part");
-    let mut out = File::create(&part).map_err(unsaved)?;
+    let mut data = Vec::new();
+    data.try_reserve_exact(asset.size as usize).map_err(|_| "save".to_string())?;
     let mut body = resp.into_reader().take(asset.size + 1);
     let mut hash = Sha256::new();
     let mut buf = vec![0u8; 256 << 10];
@@ -201,23 +205,76 @@ fn download(asset: &Asset, to: &Path, mut progress: impl FnMut(u64, u64)) -> Res
             break;
         }
         hash.update(&buf[..n]);
-        out.write_all(&buf[..n]).map_err(unsaved)?;
+        if done + n as u64 > asset.size {
+            note(Problem::UpdateUnsafe, Detail::None);
+            return Err("damaged".into());
+        }
+        data.extend_from_slice(&buf[..n]);
         done += n as u64;
         if told.elapsed() > Duration::from_millis(100) {
             told = Instant::now();
             progress(done, asset.size);
         }
     }
-    drop(out);
     let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if done != asset.size || asset.sha256.as_deref() != Some(digest.as_str()) {
-        let _ = fs::remove_file(&part);
         note(Problem::UpdateUnsafe, Detail::None);
         return Err("damaged".into());
     }
     progress(done, done);
-    let _ = fs::remove_file(to);
-    fs::rename(&part, to).map_err(unsaved)
+    Ok(data)
+}
+
+// The private directory is new for each attempt. Keep the directory and
+// the checked file open without delete sharing until CreateProcess returns.
+fn stage(parent: &Path, name: &str, data: &[u8]) -> std::io::Result<(PathBuf, File, File)> {
+    const OPEN_REPARSE_POINT: u32 = 0x00200000;
+    const BACKUP_SEMANTICS: u32 = 0x02000000;
+    let refused = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    if !is_newer_setup(name) {
+        return Err(refused());
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let dir = parent.canonicalize()?.join(format!("tenki-update-{}-{stamp}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let folder = OpenOptions::new().access_mode(0).share_mode(3)
+        .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(&dir)?;
+    let meta = folder.metadata()?;
+    if !meta.is_dir() || meta.file_attributes() & 0x400 != 0 {
+        return Err(refused());
+    }
+    let exe = dir.join(name);
+    {
+        let mut out = OpenOptions::new().create_new(true).write(true).share_mode(0).open(&exe)?;
+        out.write_all(data)?;
+        out.sync_all()?;
+    }
+    let mut held = OpenOptions::new().read(true).share_mode(1).custom_flags(OPEN_REPARSE_POINT).open(&exe)?;
+    let meta = held.metadata()?;
+    if !meta.is_file() || meta.file_attributes() & 0x400 != 0 || meta.len() != data.len() as u64 {
+        return Err(refused());
+    }
+    let mut buf = vec![0u8; 64 << 10];
+    for part in data.chunks(buf.len()) {
+        held.read_exact(&mut buf[..part.len()])?;
+        if &buf[..part.len()] != part {
+            return Err(refused());
+        }
+    }
+    Ok((exe, folder, held))
+}
+
+#[test]
+fn staged_bytes_stay_locked_and_distinct() {
+    let root = std::env::temp_dir();
+    let name = "Tenki-Setup-99.0.0.exe";
+    assert!(stage(&root, "not-a-setup", b"sample").is_err());
+    let (one, _dir, _held) = stage(&root, name, b"sample one").unwrap();
+    let (two, _other_dir, _other) = stage(&root, name, b"sample two").unwrap();
+    assert_ne!(one, two);
+    assert_eq!(fs::read(&one).unwrap(), b"sample one");
+    assert_eq!(fs::read(&two).unwrap(), b"sample two");
+    assert_eq!(OpenOptions::new().write(true).open(&one).unwrap_err().raw_os_error(), Some(32));
 }
 
 #[track_caller]
@@ -259,26 +316,18 @@ fn run_update(app: &AppHandle) -> Result<(), String> {
         note(Problem::UpdateUnsafe, Detail::None);
         return Err("unsigned".into());
     }
-    let dir = std::env::temp_dir().join("Tenki update");
-    fs::create_dir_all(&dir).map_err(unsaved)?;
-    let exe = dir.join(format!("Tenki-Setup-{}.exe", info.latest));
-    // Setups left from earlier updates.
-    for old in fs::read_dir(&dir).into_iter().flatten().flatten() {
-        if old.path() != exe {
-            let _ = fs::remove_file(old.path());
-        }
-    }
-    download(&asset, &exe, |done, total| {
+    let expected = format!("Tenki-Setup-{}.exe", info.latest);
+    let sig = signature(&asset)?;
+    let data = download(&asset, |done, total| {
         let _ = app.emit("update-progress", Progress { done, total });
     })?;
-    let data = fs::read(&exe).map_err(unsaved)?;
-    if !signed_name(&data, &signature(&asset)?).is_some_and(|name| is_newer_setup(&name)) {
-        let _ = fs::remove_file(&exe);
+    if !is_newer_setup(&expected) || signed_name(&data, &sig).as_deref() != Some(expected.as_str()) {
         note(Problem::UpdateUnsafe, Detail::None);
         return Err("unsigned".into());
     }
+    let (exe, _folder, _held) = stage(&std::env::temp_dir(), &expected, &data).map_err(unsaved)?;
     let mut cmd = std::process::Command::new(&exe);
-    cmd.arg("--update").current_dir(&dir);
+    cmd.arg("--update").current_dir(exe.parent().ok_or("save")?);
     // A test copy's own browser folder stays with it.
     cmd.env_remove("WEBVIEW2_USER_DATA_FOLDER");
     cmd.spawn().map_err(|e| {
@@ -386,15 +435,10 @@ mod tests {
         let asset = asset.expect("a setup");
         assert!(verifiable(&asset));
         println!("latest {} (this is {}), newer: {}, {} bytes, {}", info.latest, info.current, info.newer, asset.size, asset.url);
-        let dir = std::env::temp_dir().join(format!("tenki-update-test-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join(format!("Tenki-Setup-{}.exe", info.latest));
-        download(&asset, &exe, |_, _| {}).expect("download");
-        let name = signed_name(&fs::read(&exe).unwrap(), &signature(&asset).unwrap()).expect("signed with the suite key");
+        let data = download(&asset, |_, _| {}).expect("download");
+        let name = signed_name(&data, &signature(&asset).unwrap()).expect("signed with the suite key");
         assert_eq!(name, format!("Tenki-Setup-{}.exe", info.latest));
         let bad = Asset { sha256: Some("0".repeat(64)), ..asset };
-        assert!(download(&bad, &dir.join("bad.exe"), |_, _| {}).is_err());
-        assert!(!dir.join("bad.exe").exists() && !dir.join("bad.part").exists());
-        let _ = fs::remove_dir_all(&dir);
+        assert!(download(&bad, |_, _| {}).is_err());
     }
 }
