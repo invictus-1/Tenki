@@ -150,6 +150,11 @@ pub fn app_problem(what: &str, number: i32) {
         "autostart" => (Problem::Autostart, Detail::None),
         "save" => (Problem::Save, Detail::None),
         "scene" => (Problem::Scene, Detail::None),
+        // The phone's update (Updater.kt); on Windows update.rs notes its own.
+        "update-check" => (Problem::UpdateCheck, Detail::None),
+        "update-download" => (Problem::UpdateDownload, Detail::None),
+        "update-unsafe" => (Problem::UpdateUnsafe, Detail::None),
+        "update-start" => (Problem::UpdateStart, Detail::None),
         _ => return,
     };
     if !known(problem, &detail) {

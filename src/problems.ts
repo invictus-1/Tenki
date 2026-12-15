@@ -10,7 +10,7 @@ export interface Problem { when: string; version: string; place: string; what: s
 export interface ProblemLog { on: boolean; kept: boolean; list: Problem[]; report: string; }
 
 /** What the page can say went wrong. The words are in `app_problem` (src-tauri/src/trouble.rs). */
-export type What = 'network' | 'timeout' | 'limit' | 'http' | 'data' | 'windows' | 'model' | 'tray' | 'autostart' | 'save' | 'scene';
+export type What = 'network' | 'timeout' | 'limit' | 'http' | 'data' | 'windows' | 'model' | 'tray' | 'autostart' | 'save' | 'scene' | 'update-check' | 'update-download' | 'update-unsafe' | 'update-start';
 
 const APP = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 async function ask<T>(command: string, args?: Record<string, unknown>): Promise<T> {

@@ -744,7 +744,7 @@ function drawSheet(): void {
         <button class="tk-btn tk-btn--quiet" data-act="demo" data-val=""${demo.base === null && demo.hour === null ? ' disabled' : ''}>${t('live')}</button>
         <span class="caption tk-muted">${t('previewNote')}</span></div>
       ${connectionLog()}
-      ${DESKTOP ? `<div class="setting" id="upd">${updRow()}</div>` : ''}
+      ${NATIVE ? `<div class="setting" id="upd">${updRow()}</div>` : ''}
       ${NATIVE ? `<div class="setting"><span class="label tk-muted">${t('problems')}</span><button class="tk-btn tk-btn--quiet" data-act="problems">${t('problemsOpen')}</button><span class="caption tk-muted">${t('problemsNote')}</span></div>` : ''}
       <p class="caption tk-muted">${t('attribution')}<br>${t('blendNote', { n: MODELS.length })}<br>Tenki ${VERSION}</p>`;
   }
@@ -804,7 +804,7 @@ function updRow(): string {
   let line = '', more = '';
   if (upd.s === 'checking') line = t('updChecking');
   else if (upd.s === 'getting') line = t('updGetting', { p: updDone });
-  else if (upd.s === 'starting') line = t('updStarting');
+  else if (upd.s === 'starting') line = t(DESKTOP ? 'updStarting' : 'updPhone');
   else if (upd.s === 'error') line = t(`upd.${upd.why}`) === `upd.${upd.why}` ? t('upd.github') : t(`upd.${upd.why}`);
   else if (upd.s === 'done' && !upd.newer) line = t('updNewest', { v: upd.current });
   else if (upd.s === 'done') {
@@ -814,14 +814,33 @@ function updRow(): string {
   return `<span class="label tk-muted">${t('updates')}</span>
     ${upd.s === 'done' && upd.newer ? '' : `<button class="tk-btn tk-btn--quiet" data-act="upd-check"${busy ? ' disabled' : ''}>${t('updCheck')}</button>`}
     ${line ? `<span class="caption" role="status">${esc(line)}</span>` : ''}${more}
-    <span class="caption tk-muted">${t('updNote')}</span>`;
+    <span class="caption tk-muted">${t(DESKTOP ? 'updNote' : 'updNotePhone')}</span>`;
 }
 function paintUpd(): void {
   const row = document.getElementById('upd');
   if (row) row.innerHTML = updRow();
 }
+/** The phone's side of it (Updater.kt): it answers through window.__tenkiUpdate. */
+type PhoneUpdate = { check(): void; install(): void; open(url: string): void };
+const phoneUpdate = (): PhoneUpdate | undefined => (window as unknown as { TenkiPhone?: PhoneUpdate }).TenkiPhone;
+type PhoneSays = { kind: 'checked'; current: string; latest: string; newer: boolean; page: string } | { kind: 'progress'; done: number; total: number } | { kind: 'installing' } | { kind: 'error'; why: string };
+(window as unknown as { __tenkiUpdate: (json: string) => void }).__tenkiUpdate = (json) => {
+  const m = JSON.parse(json) as PhoneSays;
+  if (m.kind === 'checked') upd = updLast = { s: 'done', current: m.current, latest: m.latest, newer: m.newer, page: m.page };
+  else if (m.kind === 'progress') { updDone = m.total ? Math.min(100, Math.floor((m.done / m.total) * 100)) : 0; upd = { s: 'getting' }; }
+  else if (m.kind === 'installing') upd = { s: 'starting' };
+  else {
+    const during = upd.s === 'getting' ? 'update-download' : 'update-check';
+    const what = ({ save: 'update-download', damaged: 'update-unsafe', key: 'update-unsafe', unsigned: 'update-unsafe', install: 'update-start' } as const)[m.why as 'save'] ?? during;
+    if (m.why !== 'cancelled' && m.why !== 'newest') noteProblem(what);
+    upd = { s: 'error', why: m.why };
+  }
+  paintUpd();
+};
 async function checkUpdate(): Promise<void> {
   upd = { s: 'checking' }; paintUpd();
+  const phone = phoneUpdate();
+  if (!DESKTOP) { if (phone) phone.check(); else { upd = { s: 'error', why: 'start' }; paintUpd(); } return; }
   try {
     const { invoke } = await import('@tauri-apps/api/core');
     const r = await invoke<{ current: string; latest: string; newer: boolean; page: string }>('check_update');
@@ -831,6 +850,7 @@ async function checkUpdate(): Promise<void> {
 }
 async function installUpdate(): Promise<void> {
   updDone = 0; upd = { s: 'getting' }; paintUpd();
+  if (!DESKTOP) { phoneUpdate()?.install(); return; }
   try {
     const { invoke } = await import('@tauri-apps/api/core');
     const { listen } = await import('@tauri-apps/api/event');
@@ -1059,7 +1079,7 @@ document.addEventListener('click', (e) => {
     case 'autostart': void setAutostart(el.dataset.val === '1'); break;
     case 'upd-check': void checkUpdate(); break;
     case 'upd-install': void installUpdate(); break;
-    case 'upd-page': if (updLast?.page) void import('@tauri-apps/api/core').then(({ invoke }) => invoke('open_release_page', { url: updLast!.page })).catch(() => {}); break;
+    case 'upd-page': if (updLast?.page && !DESKTOP) phoneUpdate()?.open(updLast.page); else if (updLast?.page) void import('@tauri-apps/api/core').then(({ invoke }) => invoke('open_release_page', { url: updLast!.page })).catch(() => {}); break;
     case 'close': back(); break;
     case 'refresh': void load(true); break;
     case 'pick': pick(id); break;

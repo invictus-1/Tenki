@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# The page calls Updater's methods by name (window.TenkiPhone), so the shrinker keeps them.
+-keepclassmembers class app.tenki.weather.Updater {
+    @android.webkit.JavascriptInterface <methods>;
+}

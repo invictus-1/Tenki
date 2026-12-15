@@ -23,7 +23,7 @@ test('every problem has its words in Japanese and Chinese', () => {
 
 test('every word the page says is one the other half knows', () => {
   const said = /export type What = (.*);/.exec(file('src/problems.ts'))[1].split(' | ').map((w) => w.slice(1, -1));
-  const known = [...file('src-tauri/src/trouble.rs').matchAll(/^ {8}"(\w+)" => /gm)].map((m) => m[1]);
+  const known = [...file('src-tauri/src/trouble.rs').matchAll(/^ {8}"([\w-]+)" => /gm)].map((m) => m[1]);
   assert.deepEqual(said.sort(), known.sort());
 });
 

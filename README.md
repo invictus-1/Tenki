@@ -40,16 +40,16 @@ Each has its own scenery, colours and small moving things: a lighthouse beam, a 
 
 Run the setup. It installs for your account only, with no administrator. It isn't signed with a paid certificate, so Windows may warn the first time: choose **More info**, then **Run anyway**.
 
-Windows 10 or 11, 64-bit. Tenki also runs on Android, but for now you have to build that version yourself.
+Windows 10 or 11, 64-bit. **On an Android phone** (Android 7 or newer), download `Tenki-<version>.apk` from the same page and open it. Android asks once whether to allow installing apps from your browser.
 
 <br clear="right">
 
 ## Good to know
 
-- **Where the weather comes from:** [Open-Meteo](https://open-meteo.com/), free for non-commercial use. Tenki sends it the coordinates of the places you add, and what you type when you search for one. It talks to nobody else, except GitHub when you press **Check for updates** in Settings (Windows).
+- **Where the weather comes from:** [Open-Meteo](https://open-meteo.com/), free for non-commercial use. Tenki sends it the coordinates of the places you add, and what you type when you search for one. It talks to nobody else, except GitHub when you press **Check for updates** in Settings.
 - **How sure is it?** The agreement bar is full when the models say the same. Models that are far off are named.
 - **Closing the window** keeps Tenki in the taskbar corner. Right-click it there to quit.
-- **Updates:** in Settings, **Check for updates** fetches a new version and installs it over the old one, after checking it against the suite's signature. Seikatsu can update Tenki too.
+- **Updates:** in Settings, **Check for updates** fetches a new version and installs it over the old one, after checking it: on Windows against the suite's signature, on a phone that it is Tenki signed with its own key (Android asks before it installs). Seikatsu can update Tenki on Windows too.
 - **On Windows**, your places and settings stay on your PC. Removing Tenki keeps them, unless you tick the box.
 - **If something goes wrong:** Settings, **Problems** lists what it was and what you can try. It never holds your places or anything you typed, it never leaves your device, and you can empty it or turn it off.
 
@@ -88,6 +88,7 @@ npm run tauri dev    # with hot reload
 npm test             # the tests
 npm run setup        # release/Tenki-Setup-<version>.exe
 npm run android      # a debug APK for arm64 phones; "-- install" puts it on a connected phone
+npm run android -- release   # the signed release APK in release/ (the key: scripts/make-android-key.ps1, once)
 ```
 
 - `src/scenes.ts` draws the fourteen places, `scene.ts` the sky and water, `fall.ts` rain, snow and petals, and `view.ts` lights it all for one sun and one weather

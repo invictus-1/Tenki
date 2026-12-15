@@ -7,6 +7,13 @@ plugins {
     id("rust")
 }
 
+// The release key lives outside the repo (never commit it): %USERPROFILE%\.tenki-release\android-release.jks,
+// its password in android-release.pass beside it (scripts/make-android-key.ps1 makes both, once), or wherever
+// TENKI_ANDROID_KEYSTORE points. Without it a release build comes out unsigned, never debug-signed.
+val releaseKey = File(System.getenv("TENKI_ANDROID_KEYSTORE")
+    ?: "${System.getProperty("user.home")}/.tenki-release/android-release.jks")
+val releasePass = File(releaseKey.path.removeSuffix(".jks") + ".pass")
+
 val tauriProperties = Properties().apply {
     val propFile = file("tauri.properties")
     if (propFile.exists()) {
@@ -25,6 +32,15 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
+    if (releaseKey.isFile && releasePass.isFile) {
+        signingConfigs.create("release") {
+            storeFile = releaseKey
+            storeType = "PKCS12"
+            storePassword = releasePass.readText().trim()
+            keyAlias = "tenki"
+            keyPassword = storePassword
+        }
+    }
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
@@ -41,6 +57,7 @@ android {
             }
         }
         getByName("release") {
+            signingConfig = signingConfigs.findByName("release")
             optimization {
                enable = true
             }
