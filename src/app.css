@@ -25,11 +25,11 @@ button:disabled { opacity: .45; cursor: default; }
 html:not(.desktop) #bar { padding-right: var(--space-3); }
 .brand { display: flex; align-items: center; gap: var(--space-2); margin-right: var(--space-3); font: 600 17px/24px var(--font-display); text-shadow: var(--halo); }
 .brand > * { pointer-events: none; }
-.logo { flex: none; fill: none; stroke-width: 6; stroke-linecap: round; overflow: visible; }
-.logo-far { stroke: var(--on); opacity: .5; }
-.logo-near { stroke: var(--accent); }
-.logo-sun { fill: var(--sun); }
-.logo-line { stroke: var(--on); }
+.logo { flex: none; overflow: visible; }
+.logo-canopy { fill: var(--accent); }
+.logo-panel { fill: var(--on); opacity: .55; }
+.logo-handle { fill: none; stroke: var(--sun); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+.logo-knob { fill: var(--sun); }
 .pills { display: flex; align-items: center; gap: var(--space-1); min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .pill { flex: none; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 var(--space-3) 0 var(--space-2); border: 1px solid transparent; border-radius: var(--radius-full); background: none; color: var(--on); text-shadow: var(--halo); cursor: pointer; transition: background 160ms; }
 .pill .label { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

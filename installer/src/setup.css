@@ -12,11 +12,11 @@ h1, p { margin: 0; }
 /* Title bar: drag anywhere on it */
 #top { position: relative; display: flex; align-items: center; gap: var(--space-2); padding-left: var(--space-4); text-shadow: var(--halo); }
 .brand { flex: 1; align-self: stretch; display: flex; align-items: center; gap: var(--space-2); }
-.logo { flex: none; fill: none; stroke-width: 6; stroke-linecap: round; overflow: visible; pointer-events: none; }
-.logo-far { stroke: var(--on); opacity: .5; }
-.logo-near { stroke: var(--accent); }
-.logo-sun { fill: var(--sun); }
-.logo-line { stroke: var(--on); }
+.logo { flex: none; overflow: visible; pointer-events: none; }
+.logo-canopy { fill: var(--accent); }
+.logo-panel { fill: var(--on); opacity: .55; }
+.logo-handle { fill: none; stroke: var(--sun); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+.logo-knob { fill: var(--sun); }
 .langs { display: flex; }
 .langs button { height: 32px; padding: 0 var(--space-2); border: 0; border-bottom: 2px solid transparent; background: none; color: var(--on); font: 500 13px/18px var(--font-sans); text-shadow: var(--halo); cursor: pointer; opacity: .85; }
 .langs button:hover, .langs button[aria-pressed="true"] { opacity: 1; }

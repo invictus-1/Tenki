@@ -160,7 +160,7 @@ function skyAt(p: number): Partial<SceneState> {
 // ---------- render ----------
 const icon = (d: string): string => `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">${d}</svg>`;
 function renderTop(): void {
-  $('top').innerHTML = `<span class="brand label" data-tauri-drag-region><svg class="logo" width="22" height="22" viewBox="10 22 76 56" aria-hidden="true"><path class="logo-far" d="M14 62A34 34 0 0 1 82 62"/><path class="logo-near" d="M24 62A24 24 0 0 1 72 62"/><path class="logo-sun" d="M34 62A14 14 0 0 1 62 62Z"/><path class="logo-line" d="M12 72H84"/></svg>Tenki Setup</span>
+  $('top').innerHTML = `<span class="brand label" data-tauri-drag-region><svg class="logo" width="22" height="22" viewBox="2 5 60 54" aria-hidden="true"><path class="logo-canopy" d="M4 37C8 7 55 7 60 37Q50 30 41 37Q32 30 23 37Q14 30 4 37"/><path class="logo-panel" d="M22 37Q23 18 32 14Q41 18 42 37Q32 30 22 37"/><path class="logo-handle" d="M32 13V48C32 57 20 57 20 49"/><circle class="logo-knob" cx="32" cy="11" r="3"/></svg>Tenki Setup</span>
     <div class="langs" role="group" aria-label="Language">${LANGS.map((l) => `<button data-act="lang" data-val="${l.id}" lang="${l.tag}" aria-pressed="${l.id === lang}">${l.label}</button>`).join('')}</div>
     <button class="win-btn" data-act="minimize" aria-label="${t('minimize')}">${icon('<path d="M3 8h10"/>')}</button>
     <button class="win-btn" data-act="quit" aria-label="${t('close')}">${icon('<path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/>')}</button>`;

@@ -118,7 +118,7 @@ The three `-night` entries in the tokens are the colours those light places take
 
 - Weather is drawn by `ConditionScene` (`Tenki.scene`), eleven kinds mapped from WMO codes by `Tenki.kind`. Do not use emoji or a second weather icon set.
 - Interface icons (search, settings, location, warning) are simple 20px line icons, 2px round strokes, in `ink-muted`, or `on-alert` on a banner. No icon set ships with this system yet; Lucide matches the stroke and is the suggested source.
-- The logo is the Horizon mark: a sun rising under two arcs over a horizon line. The app icon is `assets/Logos/tenki-icon.svg`, in fixed colours. Inside the app the mark is drawn inline in theme tokens (outer arc `line-strong`, inner arc `accent`, sun `sun`, horizon `ink`) to the left of the name "Tenki" in `title`.
+- The logo is the Blue umbrella: a blue umbrella with a gold handle. The app icon is `assets/Logos/tenki-icon.svg`, in fixed colours. Inside the app the umbrella is drawn inline in theme tokens (canopy `accent`, middle panel `on` at half strength, handle and tip `sun`) to the left of the name "Tenki" in `title`.
 
 ## Layout
 

@@ -136,8 +136,8 @@ const I = {
   pin: icon('<path d="M10 17.500C6.500 13.500 4.500 11 4.500 8a5.500 5.500 0 0 1 11 0c0 3-2 5.500-5.500 9.500Z"/><circle cx="10" cy="8" r="1.800"/>'),
   locate: icon('<path d="M10 2v3m0 10v3M2 10h3m10 0h3"/><circle cx="10" cy="10" r="4"/>'),
 };
-/** The Horizon mark, drawn in the current theme's colours. */
-const logo = (size: number): string => `<svg class="logo" width="${size}" height="${size}" viewBox="10 22 76 56" aria-hidden="true"><path class="logo-far" d="M14 62A34 34 0 0 1 82 62"/><path class="logo-near" d="M24 62A24 24 0 0 1 72 62"/><path class="logo-sun" d="M34 62A14 14 0 0 1 62 62Z"/><path class="logo-line" d="M12 72H84"/></svg>`;
+/** The Blue umbrella mark, drawn in the current theme's colours. */
+const logo = (size: number): string => `<svg class="logo" width="${size}" height="${size}" viewBox="2 5 60 54" aria-hidden="true"><path class="logo-canopy" d="M4 37C8 7 55 7 60 37Q50 30 41 37Q32 30 23 37Q14 30 4 37"/><path class="logo-panel" d="M22 37Q23 18 32 14Q41 18 42 37Q32 30 22 37"/><path class="logo-handle" d="M32 13V48C32 57 20 57 20 49"/><circle class="logo-knob" cx="32" cy="11" r="3"/></svg>`;
 const WARN ='<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path fill-rule="evenodd" d="M10 1.5 19 17.5H1zM9 7v5h2V7zm0 6.5v2h2v-2z"/></svg>';
 
 // ---------- pieces ----------
