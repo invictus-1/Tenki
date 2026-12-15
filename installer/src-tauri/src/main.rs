@@ -146,33 +146,63 @@ fn admin() -> bool {
     unsafe { windows::Win32::UI::Shell::IsUserAnAdmin().as_bool() }
 }
 
-/// Every folder from `dir` down to `file` is a real one, not a link to somewhere else.
-fn no_links(dir: &Path, file: &Path) -> bool {
-    file.ancestors().skip(1).take_while(|d| d.starts_with(dir)).all(|d| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
+/// Require ordinary local paths and check the whole chain for redirection.
+fn direct(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use std::path::{Component, Prefix};
+    if !path.is_absolute() || !matches!(path.components().next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_))) {
+        return false;
+    }
+    if path.to_string_lossy().split(['/', '\\']).skip(1)
+        .any(|s| s.ends_with([' ', '.']) || s.contains(':')) {
+        return false;
+    }
+    path.ancestors().all(|p| match std::fs::symlink_metadata(p) {
+        Ok(m) => m.file_attributes() & 0x400 == 0 && (p == path || m.is_dir()),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    })
 }
 
-/// Removes the list of problems from Tenki's data folder: its own three files and the folder, never whatever else
-/// is there. Run as administrator it doesn't go through a link, which anyone could have put there to lead it to a
-/// folder that isn't theirs. Without those rights a link is one the person made, to keep the folder on another drive.
-/// Says whether the list is gone.
-fn forget_problems(data: &Path, admin: bool) -> bool {
+fn no_links(dir: &Path, file: &Path) -> bool {
+    file.starts_with(dir) && file.parent().is_some_and(direct)
+}
+
+#[test]
+fn reject_ambiguous_installation_paths() {
+    for p in [r"X:\Sample\..\Folder", r"X:\Path.\file", r"X:\One:stream", r"folder\file", r"\\example\share\file"] {
+        assert!(!direct(Path::new(p)));
+    }
+}
+
+/// A redirected parent stays untouched. For a Problems junction only
+/// remove the junction itself, under the same rules for both tokens.
+fn forget_problems(data: &Path, _admin: bool) -> bool {
     const FILES: [&str; 3] = ["problems.txt", "problems.tmp", "open.txt"];
     let dir = data.join("Problems");
-    let gone = || FILES.iter().all(|f| std::fs::symlink_metadata(dir.join(f)).is_err());
-    if admin && !no_links(data, &dir.join(FILES[0])) {
-        return gone();
-    }
+    let gone = || FILES.iter().all(|f| std::fs::symlink_metadata(dir.join(f))
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound));
+    if !no_links(data, &dir) { return false; }
     // Another program may be reading one of them, so this is tried for a moment.
     for wait in [0, 250, 250, 500] {
         std::thread::sleep(Duration::from_millis(wait));
-        for f in FILES {
-            let _ = std::fs::remove_file(dir.join(f));
+        if !no_links(data, &dir) { return false; }
+        match std::fs::symlink_metadata(&dir) {
+            Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
+            Ok(m) if m.is_symlink() => {}
+            Ok(m) if m.is_dir() && direct(&dir) => {
+                for f in FILES {
+                    let p = dir.join(f);
+                    if direct(&p) { let _ = std::fs::remove_file(p); }
+                }
+            }
+            _ => return false,
         }
-        if std::fs::remove_dir(&dir).is_ok() || !dir.exists() {
+        if std::fs::remove_dir(&dir).is_ok() {
             return true;
         }
     }
-    gone()
+    direct(&dir) && gone()
 }
 
 /// Runs `start`, which starts a program. If that program's file is damaged, Windows would show a box of its own and
@@ -575,14 +605,23 @@ fn do_uninstall(app: Option<&AppHandle>, dir: &Path, remove_data: bool) -> anyho
     emit(app, 0.7, "removed", dir.display().to_string());
     if remove_data {
         if let Some(data) = data.filter(|d| d.exists()) {
-            // Of a link only the link goes, so what it leads to is still there.
-            if std::fs::symlink_metadata(&data).is_ok_and(|m| m.is_symlink()) {
+            if !data.parent().is_some_and(direct) {
+                left.push("leftPlaces");
+                if !forgotten { left.push("leftProblems"); }
+                return Ok(left);
+            }
+            // Never recurse through a redirected data root.
+            if !direct(&data) {
                 left.push("leftPlaces");
                 if !forgotten {
                     left.push("leftProblems");
                 }
+                return Ok(left);
             }
-            patiently(|| if data.exists() { std::fs::remove_dir_all(&data) } else { Ok(()) }).with_context(|| format!("deleting {}", data.display()))?;
+            patiently(|| {
+                if !direct(&data) { return Err(std::io::ErrorKind::PermissionDenied.into()); }
+                if data.try_exists()? { std::fs::remove_dir_all(&data) } else { Ok(()) }
+            }).with_context(|| format!("deleting {}", data.display()))?;
             emit(app, 0.9, "removed", data.display().to_string());
         }
     } else {
@@ -719,18 +758,20 @@ mod tests {
         assert!(fs::symlink_metadata(&data).unwrap().is_symlink());
         assert!(!forget_problems(&data, true), "it says the list is still there");
         assert!(other.join("Problems/problems.txt").exists());
-        // The person's own rights: the list goes, and nothing else.
-        assert!(forget_problems(&data, false));
-        assert!(!other.join("Problems/problems.txt").exists() && other.join("Problems/theirs.txt").exists());
+        assert!(!forget_problems(&data, false));
+        assert!(other.join("Problems/problems.txt").exists() && other.join("Problems/theirs.txt").exists());
         // Not keeping the settings takes the link away, not what it leads to.
         fs::remove_dir_all(&data).unwrap();
         assert!(fs::symlink_metadata(&data).is_err() && other.join("Problems/theirs.txt").exists());
         // The list's own folder is a link.
         fill(&other);
         fs::create_dir_all(&data).unwrap();
-        link(&data.join("Problems"), &other.join("Problems"));
-        assert!(!forget_problems(&data, true));
-        assert!(other.join("Problems/problems.txt").exists());
+        for elevated in [false, true] {
+            link(&data.join("Problems"), &other.join("Problems"));
+            assert!(forget_problems(&data, elevated));
+            assert!(fs::symlink_metadata(data.join("Problems")).is_err());
+            assert!(other.join("Problems/problems.txt").exists() && other.join("Problems/theirs.txt").exists());
+        }
         fs::remove_dir_all(&root).unwrap();
     }
 
