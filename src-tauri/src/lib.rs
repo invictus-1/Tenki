@@ -109,13 +109,20 @@ mod tray {
     }
 
     /// The theme and language picked in Tenki Setup (`HKCU\Software\Tenki`), as `[theme, lang]`.
-    /// Handed over once: reading them removes them.
+    /// Handed over once: reading them removes them. A test copy (`TENKI_TEST_INSTANCE`) leaves them for the real one.
     #[tauri::command]
     pub fn first_run() -> (Option<String>, Option<String>) {
+        initial_choice(std::env::var_os("TENKI_TEST_INSTANCE").is_some(), r"Software\Tenki")
+    }
+
+    pub(crate) fn initial_choice(test_instance: bool, _subkey: &str) -> (Option<String>, Option<String>) {
+        if test_instance {
+            return (None, None);
+        }
         #[cfg(windows)]
         {
             use winreg::{enums::*, RegKey};
-            if let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(r"Software\Tenki", KEY_READ | KEY_SET_VALUE) {
+            if let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(_subkey, KEY_READ | KEY_SET_VALUE) {
                 let take = |name: &str| {
                     let value: Option<String> = key.get_value(name).ok();
                     let _ = key.delete_value(name);
@@ -300,5 +307,29 @@ mod tests {
         let e = ureq::get("http://127.0.0.1:9/?latitude=35.01").timeout(std::time::Duration::from_secs(5)).call().unwrap_err();
         let (late, number) = failure(&e);
         assert!(late || number != 0, "{e:?}");
+    }
+
+    /// A test copy leaves the theme and language from Tenki Setup for the real Tenki. Uses a key of its own,
+    /// never Tenki's, and removes it after.
+    #[cfg(windows)]
+    #[test]
+    fn a_test_copy_leaves_the_setup_choice() {
+        use super::tray::initial_choice;
+        use winreg::{enums::*, RegKey};
+        let subkey = format!(r"Software\TenkiFirstRunTest-{}", std::process::id());
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = hkcu.create_subkey(&subkey).unwrap();
+        key.set_value("InitialTheme", &"sakura").unwrap();
+        key.set_value("InitialLang", &"ja").unwrap();
+        let test_copy = initial_choice(true, &subkey);
+        let left: (Option<String>, Option<String>) = (key.get_value("InitialTheme").ok(), key.get_value("InitialLang").ok());
+        let real = initial_choice(false, &subkey);
+        let after: Option<String> = key.get_value("InitialTheme").ok();
+        drop(key);
+        hkcu.delete_subkey_all(&subkey).unwrap();
+        assert_eq!(test_copy, (None, None));
+        assert_eq!(left, (Some("sakura".into()), Some("ja".into())));
+        assert_eq!(real, (Some("sakura".into()), Some("ja".into())));
+        assert_eq!(after, None);
     }
 }
