@@ -10,14 +10,14 @@ Free · No account · No ads
 
 </div>
 
-Tenki shows your weather as a place. When it rains where you live, it rains on the torii gate. When your sun goes down, the lanterns come on.
+Tenki shows your weather as a place. When it rains where you live, it rains on the torii gate. When your sun goes down, the lanterns come on. [Install](#install) · [Build](#build)
 
 <img src="docs/tenki.webp" width="100%" alt="Sliding along the hours while the sun sets and rises over the gate, then changing places">
 
 - 🌅 **A view that follows your sky.** Sunrise, dusk, moon, cloud, rain, snow, fog and lightning, all from your real forecast.
 - ⏳ **Slide along the hours.** Move over the temperature curve and the whole scene travels there with you.
 - 🎯 **Ten forecasts in one.** Tenki blends up to ten weather models and tells you how closely they agree.
-- 💨 **Windy days at a glance.** A wind graph runs under the hours, with the speeds at its side, and windy days carry a mark.
+- 💨 **Windy days at a glance.** A wind graph runs under the hours, with the speeds at its side, and windy days carry a mark. A dash means no gust speed was given.
 - 🌡️ **The temperature in your taskbar.** Close the window and it stays in the corner.
 - 🌏 **English, 日本語 and 中文.**
 - ⚡ **Light.** A 6 MB download, and it rests when you aren't looking.
@@ -49,7 +49,7 @@ Windows 10 or 11, 64-bit. Tenki also runs on Android, but for now you have to bu
 - **Where the weather comes from:** [Open-Meteo](https://open-meteo.com/), free for non-commercial use. Tenki sends it the coordinates of the places you add, and what you type when you search for one. It talks to nobody else.
 - **How sure is it?** The agreement bar is full when the models say the same. Models that are far off are named.
 - **Closing the window** keeps Tenki in the taskbar corner. Right-click it there to quit.
-- **Your places and settings** stay on your PC. Removing Tenki keeps them, unless you tick the box.
+- **On Windows**, your places and settings stay on your PC. Removing Tenki keeps them, unless you tick the box.
 - **If something goes wrong:** Settings, **Problems** lists what it was and what you can try. It never holds your places or anything you typed, it never leaves your device, and you can empty it or turn it off.
 
 | | |
