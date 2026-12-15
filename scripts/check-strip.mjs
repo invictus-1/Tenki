@@ -5,6 +5,8 @@
 // No connection or native bridge needed. Test a wheel movement while the mouse stays still.
 export async function checkStrip() {
   const strip = document.getElementById('strip'), at = document.getElementById('at');
+  strip.scrollIntoView({ block: 'center', behavior: 'instant' });
+  if (document.getElementById('bar').getBoundingClientRect().top < 0) throw new Error('The header scrolled off screen.');
   const r = strip.getBoundingClientRect(), x = Math.round(r.left + r.width / 2);
   const pointer = (type, button = 0) => strip.dispatchEvent(new PointerEvent(type, {
     bubbles: true, pointerType: 'mouse', button, clientX: x, clientY: r.top + 100,

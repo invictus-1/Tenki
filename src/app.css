@@ -18,7 +18,8 @@ button:disabled { opacity: .45; cursor: default; }
 
 .tk-card { background: color-mix(in srgb, var(--surface) 70%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); }
 
-#app { position: relative; display: flex; flex-direction: column; height: 100%; }
+/* Keep the header in the viewport when focus scrolls the ribbon into view. */
+#app { position: fixed; inset: 0; display: flex; flex-direction: column; height: 100%; }
 
 /* The bar is also the window's title bar */
 #bar { flex: none; display: flex; align-items: center; gap: var(--space-1); height: calc(48px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) 0 0 var(--space-4); color: var(--on); --ink-muted: var(--on-muted); }
