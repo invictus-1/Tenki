@@ -64,6 +64,9 @@ if (import.meta.env.DEV) (window as unknown as { __view: typeof view }).__view =
 // The Windows shell: tray icon with the temperature, start with Windows. Absent in a browser and on Android.
 const DESKTOP = '__TAURI_INTERNALS__' in window && !/Android/i.test(navigator.userAgent);
 let autostart: boolean | null = null;
+/** "Check for updates" in Settings (Windows only): where it stands, drawn into #upd. */
+type Upd = { s: 'idle' | 'checking' | 'getting' | 'starting' } | { s: 'done'; latest: string; current: string; newer: boolean; page: string } | { s: 'error'; why: string };
+let upd: Upd = { s: 'idle' }, updDone = 0, updLast: Extract<Upd, { s: 'done' }> | null = null;
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 const esc = (s: unknown): string => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -741,6 +744,7 @@ function drawSheet(): void {
         <button class="tk-btn tk-btn--quiet" data-act="demo" data-val=""${demo.base === null && demo.hour === null ? ' disabled' : ''}>${t('live')}</button>
         <span class="caption tk-muted">${t('previewNote')}</span></div>
       ${connectionLog()}
+      ${DESKTOP ? `<div class="setting" id="upd">${updRow()}</div>` : ''}
       ${NATIVE ? `<div class="setting"><span class="label tk-muted">${t('problems')}</span><button class="tk-btn tk-btn--quiet" data-act="problems">${t('problemsOpen')}</button><span class="caption tk-muted">${t('problemsNote')}</span></div>` : ''}
       <p class="caption tk-muted">${t('attribution')}<br>${t('blendNote', { n: MODELS.length })}<br>Tenki ${VERSION}</p>`;
   }
@@ -793,6 +797,51 @@ async function updateTray(): Promise<void> {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('set_tray', { rgba: Array.from(g.getImageData(0, 0, size, size).data), size, tooltip: `${placeName(p)} · ${text} · ${summary(fc, nowIndex(fc, now))}`, ...words });
   } catch { noteProblem('tray'); /* the tray is a nicety; the app works without it */ }
+}
+
+function updRow(): string {
+  const busy = upd.s === 'checking' || upd.s === 'getting' || upd.s === 'starting';
+  let line = '', more = '';
+  if (upd.s === 'checking') line = t('updChecking');
+  else if (upd.s === 'getting') line = t('updGetting', { p: updDone });
+  else if (upd.s === 'starting') line = t('updStarting');
+  else if (upd.s === 'error') line = t(`upd.${upd.why}`) === `upd.${upd.why}` ? t('upd.github') : t(`upd.${upd.why}`);
+  else if (upd.s === 'done' && !upd.newer) line = t('updNewest', { v: upd.current });
+  else if (upd.s === 'done') {
+    line = t('updOut', { v: upd.latest, c: upd.current });
+    more = `<div class="row"><button class="tk-btn" data-act="upd-install">${t('updNow')}</button>${upd.page ? `<button class="tk-btn tk-btn--quiet" data-act="upd-page">${t('updWhatsNew')}</button>` : ''}</div>`;
+  }
+  return `<span class="label tk-muted">${t('updates')}</span>
+    ${upd.s === 'done' && upd.newer ? '' : `<button class="tk-btn tk-btn--quiet" data-act="upd-check"${busy ? ' disabled' : ''}>${t('updCheck')}</button>`}
+    ${line ? `<span class="caption" role="status">${esc(line)}</span>` : ''}${more}
+    <span class="caption tk-muted">${t('updNote')}</span>`;
+}
+function paintUpd(): void {
+  const row = document.getElementById('upd');
+  if (row) row.innerHTML = updRow();
+}
+async function checkUpdate(): Promise<void> {
+  upd = { s: 'checking' }; paintUpd();
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const r = await invoke<{ current: string; latest: string; newer: boolean; page: string }>('check_update');
+    upd = updLast = { s: 'done', ...r };
+  } catch (e) { upd = { s: 'error', why: String(e) }; }
+  paintUpd();
+}
+async function installUpdate(): Promise<void> {
+  updDone = 0; upd = { s: 'getting' }; paintUpd();
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const { listen } = await import('@tauri-apps/api/event');
+    const stop = await listen<{ done: number; total: number }>('update-progress', ({ payload: p }) => {
+      updDone = p.total ? Math.min(100, Math.floor((p.done / p.total) * 100)) : 0;
+      if (upd.s === 'getting') paintUpd();
+    });
+    try { await invoke('install_update'); } finally { stop(); }
+    upd = { s: 'starting' };
+  } catch (e) { upd = { s: 'error', why: String(e) }; }
+  paintUpd();
 }
 
 async function setAutostart(on: boolean): Promise<void> {
@@ -1008,6 +1057,9 @@ document.addEventListener('click', (e) => {
     // falls through
     case 'crashed-close': document.getElementById('crashed')?.remove(); break;
     case 'autostart': void setAutostart(el.dataset.val === '1'); break;
+    case 'upd-check': void checkUpdate(); break;
+    case 'upd-install': void installUpdate(); break;
+    case 'upd-page': if (updLast?.page) void import('@tauri-apps/api/core').then(({ invoke }) => invoke('open_release_page', { url: updLast!.page })).catch(() => {}); break;
     case 'close': back(); break;
     case 'refresh': void load(true); break;
     case 'pick': pick(id); break;

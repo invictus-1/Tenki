@@ -8,6 +8,8 @@
 mod problem_list;
 mod problems;
 mod trouble;
+#[cfg(windows)]
+mod update;
 
 #[cfg(desktop)]
 mod tray {
@@ -259,7 +261,13 @@ pub fn run() {
             trouble::record_problems,
             trouble::ended_badly,
             trouble::page_problem,
-            trouble::app_problem
+            trouble::app_problem,
+            #[cfg(windows)]
+            update::check_update,
+            #[cfg(windows)]
+            update::install_update,
+            #[cfg(windows)]
+            update::open_release_page
         ])
         .setup(|app| {
             // First, so whatever fails from here on is noted.

@@ -10,6 +10,8 @@
 //! Uninstall: the same program with `--uninstall`, run from a temporary copy so it can remove its own folder.
 //! `--silent` installs or updates without a window (Seikatsu updates Tenki that way): an update keeps the folder,
 //! the desktop shortcut and the start with Windows as they are, and brings a running Tenki back.
+//! `--update` is the same, started by Tenki's own "Update now": afterwards it opens Tenki's window. If it fails,
+//! the setup's window opens instead, so the person sees what happened.
 
 mod webview2;
 
@@ -394,13 +396,18 @@ fn info(launch: tauri::State<Launch>) -> Info {
 }
 
 /// `--silent`: no window, what was chosen before stays. The exit code says whether it worked.
-fn silent() -> i32 {
+/// `open`: Tenki asked for this update itself, so its window opens afterwards (only when it worked).
+fn silent(open: bool) -> i32 {
     let dir = home_dir();
     let was_open = !running(&dir.join(APP_EXE)).is_empty();
     let opts = Options { dir: dir.to_string_lossy().into_owned(), autostart: has_autostart(), desktop: has_desktop_icon(), theme: String::new(), lang: String::new() };
-    write_log("silent install", None);
+    write_log(if open { "update from Tenki" } else { "silent install" }, None);
     let result = do_install(None, &opts);
-    if was_open {
+    if open {
+        if result.is_ok() {
+            let _ = quietly(|| app_command(&dir.join(APP_EXE)).spawn());
+        }
+    } else if was_open {
         let _ = quietly(|| app_command(&dir.join(APP_EXE)).arg("--tray").spawn());
     }
     match result {
@@ -636,11 +643,15 @@ fn main() {
         return;
     }
     let quiet = !uninstalling && args.iter().any(|a| a == "--silent");
+    let update = !uninstalling && !quiet && args.iter().any(|a| a == "--update");
     if !webview2::ensure("Tenki Setup", quiet) {
         std::process::exit(1);
     }
     if quiet {
-        std::process::exit(silent());
+        std::process::exit(silent(false));
+    }
+    if update && silent(true) == 0 {
+        std::process::exit(0);
     }
     let theme = arg_after("--theme").filter(|t| THEMES.contains(&t.as_str())).unwrap_or_else(|| "torii".into());
 

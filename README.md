@@ -46,9 +46,10 @@ Windows 10 or 11, 64-bit. Tenki also runs on Android, but for now you have to bu
 
 ## Good to know
 
-- **Where the weather comes from:** [Open-Meteo](https://open-meteo.com/), free for non-commercial use. Tenki sends it the coordinates of the places you add, and what you type when you search for one. It talks to nobody else.
+- **Where the weather comes from:** [Open-Meteo](https://open-meteo.com/), free for non-commercial use. Tenki sends it the coordinates of the places you add, and what you type when you search for one. It talks to nobody else, except GitHub when you press **Check for updates** in Settings (Windows).
 - **How sure is it?** The agreement bar is full when the models say the same. Models that are far off are named.
 - **Closing the window** keeps Tenki in the taskbar corner. Right-click it there to quit.
+- **Updates:** in Settings, **Check for updates** fetches a new version and installs it over the old one, after checking it against the suite's signature. Seikatsu can update Tenki too.
 - **On Windows**, your places and settings stay on your PC. Removing Tenki keeps them, unless you tick the box.
 - **If something goes wrong:** Settings, **Problems** lists what it was and what you can try. It never holds your places or anything you typed, it never leaves your device, and you can empty it or turn it off.
 

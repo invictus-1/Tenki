@@ -12,7 +12,7 @@ pub const APP: &str = "Tenki";
 
 /// The app's own source files, the only names an entry may give as its place. A test compares them
 /// with the folders in `SOURCES`.
-pub const FILES: &[&str] = &["lib.rs", "main.rs", "problem_list.rs", "problems.rs", "problems_test.rs", "trouble.rs"];
+pub const FILES: &[&str] = &["lib.rs", "main.rs", "problem_list.rs", "problems.rs", "problems_test.rs", "trouble.rs", "update.rs"];
 #[cfg(test)]
 pub const SOURCES: &[&str] = &["src"];
 
@@ -34,4 +34,9 @@ crate::problems! {
 
     Save = 30, "Saving", "Settings or forecasts couldn't be saved.", "Check that the disk isn't full.";
     Scene = 31, "Drawing the sky", "The graphics card couldn't draw it, so the background stays plain.", "Update the graphics driver, or turn the background off in Settings.";
+
+    UpdateCheck = 40, "Checking for updates", "GitHub couldn't be reached, or its answer couldn't be read.", "Check the internet connection and try again later.";
+    UpdateDownload = 41, "Downloading an update", "The download stopped, or couldn't be saved.", "Try again. If it keeps happening, download Tenki from its release page.";
+    UpdateUnsafe = 42, "Checking an update", "The downloaded setup didn't match its checksum or the 生活 Suite's signature, so it wasn't run.", "Try again. If it keeps happening, tell whoever helps you with Tenki.";
+    UpdateStart = 43, "Starting an update", "The downloaded setup couldn't be started.", "An antivirus may have stopped it. Download Tenki from its release page instead.";
 }

@@ -1,0 +1,372 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 invictus-1. Additional terms under section 7: see ADDITIONAL-TERMS.md
+
+//! "Check for updates" in Settings, on Windows. Only when pressed: Tenki asks GitHub for its latest release, and
+//! on "Update now" downloads `Tenki-Setup-<version>.exe`, checks it against the SHA-256 GitHub publishes for it and
+//! against the 生活 Suite's signature (`<file>.sig`, which also names the file, so an older setup or another app's
+//! can't pose as it), and runs it with `--update`: the setup closes Tenki, installs over it (places and settings
+//! stay) and opens it again. Updates through Seikatsu keep working as before.
+
+use serde::Serialize;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter};
+
+use crate::problem_list::Problem;
+use crate::problems::{note, Detail};
+
+const REPO: &str = "invictus-1/Tenki";
+/// The public half of the 生活 Suite's signing key (the same one Seikatsu checks Tenki's setups with).
+const SUITE_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhEQjg3RkQwODg3RjVBRUYKUldUdlduK0kwSCs0alUwQUs4a1FsbHlJcU1VUVJYZy9RTDJqd3hoNExDZEg3SkRJeEVSb1JYeUwK";
+/// Far more than the setup needs (about 6 MB).
+const MAX_SETUP: u64 = 100 << 20;
+
+/// What the page shows. Errors are a key the page has words for, in all three languages.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    current: String,
+    latest: String,
+    /// The latest release is newer than this copy.
+    newer: bool,
+    /// Its page on GitHub, for "What's new".
+    page: String,
+    /// Bytes to download.
+    size: u64,
+}
+
+struct Asset {
+    url: String,
+    size: u64,
+    sha256: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+struct Progress {
+    done: u64,
+    total: u64,
+}
+
+/// "v0.7.2" or "0.7.2-beta" → (0, 7, 2).
+fn version(s: &str) -> Option<(u64, u64, u64)> {
+    let core = s.trim().trim_start_matches(['v', 'V']).split(['-', '+']).next()?;
+    let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
+    Some((parts.next()??, parts.next().flatten().unwrap_or(0), parts.next().flatten().unwrap_or(0)))
+}
+
+/// True when `url` starts with `prefix`, ignoring case: GitHub names are case-insensitive.
+fn starts_with_ci(url: &str, prefix: &str) -> bool {
+    url.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(prefix))
+}
+
+/// The setup among a release's assets, only from Tenki's own repository.
+fn setup_asset(release: &Value) -> Option<Asset> {
+    let prefix = format!("https://github.com/{REPO}/releases/download/");
+    release["assets"].as_array().into_iter().flatten().find_map(|a| {
+        let name = a["name"].as_str()?;
+        let url = a["browser_download_url"].as_str()?;
+        let wanted = name.starts_with("Tenki-Setup-") && name.ends_with(".exe");
+        (wanted && starts_with_ci(url, &prefix)).then(|| Asset {
+            url: url.to_string(),
+            size: a["size"].as_u64().unwrap_or(0),
+            sha256: a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_ascii_lowercase),
+        })
+    })
+}
+
+/// Checks `data` against a signature from `tauri signer sign`. Returns the file name the signature names.
+fn signed_name(data: &[u8], sig_file: &str) -> Option<String> {
+    use base64::Engine;
+    let text = |s: &str| base64::engine::general_purpose::STANDARD.decode(s.trim()).ok().and_then(|b| String::from_utf8(b).ok());
+    let key = minisign_verify::PublicKey::decode(&text(SUITE_KEY)?).ok()?;
+    let sig = minisign_verify::Signature::decode(&text(sig_file)?).ok()?;
+    key.verify(data, &sig, false).ok()?;
+    sig.trusted_comment().split('\t').find_map(|p| p.trim().strip_prefix("file:")).map(str::to_string)
+}
+
+/// Whether a signed name is Tenki's setup and newer than this copy. The key signs every app of the suite and
+/// every older version too, so a real signature alone isn't enough.
+fn is_newer_setup(name: &str) -> bool {
+    let v = name.strip_prefix("Tenki-Setup-").and_then(|v| v.strip_suffix(".exe")).filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.'));
+    v.and_then(version).is_some_and(|v| Some(v) > version(env!("CARGO_PKG_VERSION")))
+}
+
+/// Whether GitHub gave a size and a well-formed SHA-256: without both the download can't be checked, so it's never run.
+fn verifiable(asset: &Asset) -> bool {
+    asset.size > 0 && asset.size <= MAX_SETUP && asset.sha256.as_ref().is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn agent() -> Result<ureq::Agent, String> {
+    let tls = native_tls::TlsConnector::new().map_err(|_| "offline".to_string())?;
+    Ok(ureq::AgentBuilder::new()
+        .tls_connector(std::sync::Arc::new(tls))
+        .https_only(true)
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(30))
+        .user_agent(concat!("Tenki/", env!("CARGO_PKG_VERSION")))
+        .build())
+}
+
+/// A failed request in a word the page knows (never the error's text: it holds the address), noted as `p`.
+#[track_caller]
+fn reason(p: Problem, e: ureq::Error) -> String {
+    note(p, if let ureq::Error::Status(n, _) = &e { Detail::Http(*n) } else { Detail::None });
+    match e {
+        ureq::Error::Status(404, _) => "none",
+        ureq::Error::Status(403 | 429, _) => "busy",
+        ureq::Error::Status(..) => "github",
+        ureq::Error::Transport(_) => "offline",
+    }
+    .into()
+}
+
+fn latest() -> Result<(UpdateInfo, Option<Asset>), String> {
+    let resp = agent()?
+        .get(&format!("https://api.github.com/repos/{REPO}/releases/latest"))
+        .set("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| reason(Problem::UpdateCheck, e))?;
+    let unclear = |_| {
+        note(Problem::UpdateCheck, Detail::None);
+        "github".to_string()
+    };
+    let mut body = String::new();
+    resp.into_reader().take(4 << 20).read_to_string(&mut body).map_err(|e| unclear(e.to_string()))?;
+    let r: Value = serde_json::from_str(&body).map_err(|e| unclear(e.to_string()))?;
+    let tag = r["tag_name"].as_str().unwrap_or_default();
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let newer = matches!((version(tag), version(&current)), (Some(a), Some(b)) if a > b);
+    let asset = setup_asset(&r);
+    let page = r["html_url"].as_str().filter(|u| starts_with_ci(u, &format!("https://github.com/{REPO}/releases/"))).unwrap_or_default();
+    let info = UpdateInfo { current, latest: tag.trim_start_matches(['v', 'V']).to_string(), newer, page: page.to_string(), size: asset.as_ref().map_or(0, |a| a.size) };
+    Ok((info, asset))
+}
+
+#[tauri::command]
+pub async fn check_update() -> Result<UpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(|| latest().map(|(info, _)| info)).await.map_err(|_| "github".to_string())?
+}
+
+/// The setup's signature, from beside it on the release page.
+fn signature(asset: &Asset) -> Result<String, String> {
+    let mut sig = String::new();
+    agent()?
+        .get(&format!("{}.sig", asset.url))
+        .call()
+        .ok()
+        .and_then(|r| r.into_reader().take(64 << 10).read_to_string(&mut sig).ok())
+        .map(|_| sig)
+        .ok_or_else(|| {
+            note(Problem::UpdateDownload, Detail::None);
+            "offline".to_string()
+        })
+}
+
+fn download(asset: &Asset, to: &Path, mut progress: impl FnMut(u64, u64)) -> Result<(), String> {
+    let resp = agent()?.get(&asset.url).call().map_err(|e| reason(Problem::UpdateDownload, e))?;
+    let part = to.with_extension("part");
+    let mut out = File::create(&part).map_err(unsaved)?;
+    let mut body = resp.into_reader().take(asset.size + 1);
+    let mut hash = Sha256::new();
+    let mut buf = vec![0u8; 256 << 10];
+    let (mut done, mut told) = (0u64, Instant::now());
+    loop {
+        let n = body.read(&mut buf).map_err(|e| {
+            note(Problem::UpdateDownload, &e);
+            "offline".to_string()
+        })?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+        out.write_all(&buf[..n]).map_err(unsaved)?;
+        done += n as u64;
+        if told.elapsed() > Duration::from_millis(100) {
+            told = Instant::now();
+            progress(done, asset.size);
+        }
+    }
+    drop(out);
+    let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if done != asset.size || asset.sha256.as_deref() != Some(digest.as_str()) {
+        let _ = fs::remove_file(&part);
+        note(Problem::UpdateUnsafe, Detail::None);
+        return Err("damaged".into());
+    }
+    progress(done, done);
+    let _ = fs::remove_file(to);
+    fs::rename(&part, to).map_err(unsaved)
+}
+
+#[track_caller]
+fn unsaved(e: std::io::Error) -> String {
+    note(Problem::UpdateDownload, &e);
+    "save".into()
+}
+
+/// Set while an update downloads, so a second click can't start another one alongside.
+static INSTALLING: AtomicBool = AtomicBool::new(false);
+
+/// Downloads, checks and starts the setup, then closes Tenki so the setup can replace it.
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> Result<(), String> {
+    if INSTALLING.swap(true, Ordering::SeqCst) {
+        return Err("busy".into());
+    }
+    let handle = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || run_update(&handle)).await.unwrap_or_else(|_| Err("save".into()));
+    if result.is_err() {
+        INSTALLING.store(false, Ordering::SeqCst);
+        return result;
+    }
+    // Give the page a moment to say what's happening, then make way for the setup.
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1200));
+        app.exit(0);
+    });
+    Ok(())
+}
+
+fn run_update(app: &AppHandle) -> Result<(), String> {
+    let (info, asset) = latest()?;
+    if !info.newer {
+        return Err("newest".into());
+    }
+    let asset = asset.ok_or("none")?;
+    if !verifiable(&asset) {
+        note(Problem::UpdateUnsafe, Detail::None);
+        return Err("unsigned".into());
+    }
+    let dir = std::env::temp_dir().join("Tenki update");
+    fs::create_dir_all(&dir).map_err(unsaved)?;
+    let exe = dir.join(format!("Tenki-Setup-{}.exe", info.latest));
+    // Setups left from earlier updates.
+    for old in fs::read_dir(&dir).into_iter().flatten().flatten() {
+        if old.path() != exe {
+            let _ = fs::remove_file(old.path());
+        }
+    }
+    download(&asset, &exe, |done, total| {
+        let _ = app.emit("update-progress", Progress { done, total });
+    })?;
+    let data = fs::read(&exe).map_err(unsaved)?;
+    if !signed_name(&data, &signature(&asset)?).is_some_and(|name| is_newer_setup(&name)) {
+        let _ = fs::remove_file(&exe);
+        note(Problem::UpdateUnsafe, Detail::None);
+        return Err("unsigned".into());
+    }
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.arg("--update").current_dir(&dir);
+    // A test copy's own browser folder stays with it.
+    cmd.env_remove("WEBVIEW2_USER_DATA_FOLDER");
+    cmd.spawn().map_err(|e| {
+        note(Problem::UpdateStart, &e);
+        "start".to_string()
+    })?;
+    Ok(())
+}
+
+/// Opens a release page of Tenki's own repository in the default browser.
+#[tauri::command]
+pub fn open_release_page(url: String) -> Result<(), String> {
+    if !starts_with_ci(&url, &format!("https://github.com/{REPO}/releases/")) || url.contains(['"', ' ', '^', '&', '%']) {
+        return Err("github".into());
+    }
+    // By full path, so no explorer.exe in the current folder or on PATH is picked up instead.
+    let windows = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    std::process::Command::new(windows.join("explorer.exe")).arg(&url).spawn().map(drop).map_err(|_| "start".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_compare() {
+        assert_eq!(version("v0.7.2"), Some((0, 7, 2)));
+        assert_eq!(version("1.4"), Some((1, 4, 0)));
+        assert_eq!(version("0.8.0-beta.1"), Some((0, 8, 0)));
+        assert_eq!(version("wind-1"), None);
+        assert!(version("v0.7.10") > version("0.7.9"));
+    }
+
+    #[test]
+    fn only_a_newer_tenki_setup_counts() {
+        assert!(is_newer_setup("Tenki-Setup-99.0.0.exe"));
+        for no in ["Tenki-Setup-0.4.0.exe", concat!("Tenki-Setup-", env!("CARGO_PKG_VERSION"), ".exe"), "Kura-Setup-99.0.0.exe", "Tenki-Setup-.exe", "Tenki-Setup-99.0.0.exe.sig", "Tenki-Setup-99.0.0-x.exe", ""] {
+            assert!(!is_newer_setup(no), "{no}");
+        }
+        assert_eq!(signed_name(b"MZ", "not a signature"), None);
+    }
+
+    /// The setup about to be published: TENKI_TEST_SETUP=<Tenki-Setup-x.y.z.exe> cargo test signed
+    #[test]
+    fn the_signed_setup_checks_out() {
+        let Ok(f) = std::env::var("TENKI_TEST_SETUP") else { return };
+        let (mut data, sig) = (fs::read(&f).unwrap(), fs::read_to_string(format!("{f}.sig")).unwrap());
+        assert_eq!(signed_name(&data, &sig).as_deref(), Path::new(&f).file_name().and_then(|n| n.to_str()));
+        data[5000] ^= 1;
+        assert_eq!(signed_name(&data, &sig), None);
+    }
+
+    #[test]
+    fn unverifiable_setups_are_refused() {
+        let asset = |size, sha256: Option<&str>| Asset { url: String::new(), size, sha256: sha256.map(str::to_string) };
+        assert!(verifiable(&asset(10, Some(&"ab".repeat(32)))));
+        assert!(!verifiable(&asset(10, None)));
+        assert!(!verifiable(&asset(0, Some(&"ab".repeat(32)))));
+        assert!(!verifiable(&asset(MAX_SETUP + 1, Some(&"ab".repeat(32)))));
+        assert!(!verifiable(&asset(10, Some("abc"))));
+        assert!(!verifiable(&asset(10, Some(&"zz".repeat(32)))));
+    }
+
+    #[test]
+    fn the_setup_comes_only_from_tenkis_repository() {
+        let release = |base: &str| {
+            serde_json::json!({ "assets": [
+                { "name": "Tenki-Setup-0.8.0.exe.sig", "browser_download_url": format!("{base}/v0.8.0/Tenki-Setup-0.8.0.exe.sig"), "size": 9 },
+                { "name": "Tenki-Setup-0.8.0.exe", "browser_download_url": format!("{base}/v0.8.0/Tenki-Setup-0.8.0.exe"), "size": 5, "digest": format!("sha256:{}", "AB".repeat(32)) },
+            ]})
+        };
+        for base in ["https://github.com/invictus-1/Tenki/releases/download", "https://github.com/INVICTUS-1/tenki/releases/download"] {
+            let a = setup_asset(&release(base)).expect(base);
+            assert!(a.url.ends_with("/Tenki-Setup-0.8.0.exe"));
+            assert_eq!((a.size, a.sha256.as_deref()), (5, Some("ab".repeat(32).as_str())));
+        }
+        assert!(setup_asset(&release("https://github.com/someone/Tenki/releases/download")).is_none());
+        assert!(setup_asset(&release("https://github.com/invictus-1/Tenki-x/releases/download")).is_none());
+    }
+
+    #[test]
+    fn only_tenkis_release_pages_open() {
+        assert!(open_release_page("https://example.com/".into()).is_err());
+        assert!(open_release_page("https://github.com/invictus-1/Tenki/releases/tag/v0.7.2\" & calc".into()).is_err());
+        assert!(open_release_page("https://github.com/invictus-1/Kura/releases/tag/v1".into()).is_err());
+    }
+
+    /// Asks the live GitHub API and downloads the real setup the way "Update now" does, without running it:
+    /// `cargo test update -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn reads_and_checks_the_latest_release() {
+        let (info, asset) = latest().expect("GitHub");
+        let asset = asset.expect("a setup");
+        assert!(verifiable(&asset));
+        println!("latest {} (this is {}), newer: {}, {} bytes, {}", info.latest, info.current, info.newer, asset.size, asset.url);
+        let dir = std::env::temp_dir().join(format!("tenki-update-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join(format!("Tenki-Setup-{}.exe", info.latest));
+        download(&asset, &exe, |_, _| {}).expect("download");
+        let name = signed_name(&fs::read(&exe).unwrap(), &signature(&asset).unwrap()).expect("signed with the suite key");
+        assert_eq!(name, format!("Tenki-Setup-{}.exe", info.latest));
+        let bad = Asset { sha256: Some("0".repeat(64)), ..asset };
+        assert!(download(&bad, &dir.join("bad.exe"), |_, _| {}).is_err());
+        assert!(!dir.join("bad.exe").exists() && !dir.join("bad.part").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
