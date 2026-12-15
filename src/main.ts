@@ -287,6 +287,8 @@ function ribbon(fc: Forecast, i: number): string {
 // ---------- the moment the app shows ----------
 /** An hour picked on the ribbon, counted from now (fractions allowed); null is now. `held` by a click, it stays until the next click somewhere else. */
 let picked: number | null = null, held = false, shownKey = '';
+// Match the local date as well as the hour after the ribbon advances or a forecast is replaced.
+let heldAt: string | null = null;
 
 /** Where the sun is and what the weather is doing at a minute of a day; honours a preview chosen in Settings. */
 function sceneOf(kindNow: Kind, isDay: boolean, day: Day | undefined, minute: number): { state: SceneState; kind: Kind } {
@@ -332,8 +334,17 @@ function showMoment(): void {
   const p = active(), fc = p ? forecastOf(p.id) : null, at = document.getElementById('at');
   if (!fc || !at) { if (!fc) plainView(); return; }
   const now = Date.now(), i = nowIndex(fc, now), part = +clockAt(fc).slice(3) / 60, last = fc.hours.length - 1 - i;
+  if (held && heldAt !== null) {
+    const index = fc.hours.findIndex((h) => h.time === heldAt);
+    if (index < i) {
+      heldAt = null; picked = null; held = false;
+    } else {
+      picked = index - i;
+    }
+  }
   const live = picked === null, f = picked === null ? part : Math.min(last, Math.max(0, picked)), n = live ? 0 : Math.round(f), j = i + n; // the hour closest to the pointer
   const h = live ? current(fc, now) : fc.hours[j];
+  heldAt = held ? h.time : null;
   const day = fc.days.find((d) => d.date === h.time.slice(0, 10)), previewing = demo.base !== null || demo.hour !== null;
   const v = sceneOf(h.kind, h.isDay, day, (+h.time.slice(11, 13) + f - n + 24) * 60 % 1440);
   setLook(v.state.sun);
@@ -519,7 +530,11 @@ function drawMain(): void {
   if ((entrance || lastTemp !== null) && picked === null && !matchMedia('(prefers-reduced-motion: reduce)').matches) countTo($('temp'), lastTemp ?? shownTemp - 8, shownTemp);
   lastTemp = shownTemp; entrance = null;
   showMoment();
-  if (keep) $('strip').scrollLeft = keep; // after the tiles are back, or the shorter page would jump up
+  if (keep) {
+    const strip = $('strip');
+    strip.scrollLeft = keep; // after the tiles are back, or the shorter page would jump up
+    if (held && picked !== null && picked * HW < keep) strip.scrollLeft = Math.max(0, picked * HW - HW);
+  }
   stepBack();
 }
 
@@ -601,6 +616,7 @@ dragScroll();
   document.addEventListener('pointerup', (e) => {
     if (e.button !== 0 || !on(e) || !downAt || Math.abs(e.clientX - downX) > 6 || e.timeStamp - downAt > 600) return;
     const was = held ? Math.round(picked ?? 0) : -1;
+    cancelAnimationFrame(frame); heldAt = null;
     x = e.clientX; held = true; go(); // a click or tap holds the hour
     if (Math.round(picked ?? 0) === was) { held = false; showMoment(); if (e.pointerType !== 'mouse') backNow(); } // the same one again lets go of it
   });
@@ -611,14 +627,14 @@ dragScroll();
     if (!el) return;
     if (e.key === 'Escape' || e.key === 'Home') { cancelAnimationFrame(frame); frame = 0; backNow(); el.scrollTo({ left: 0, behavior: 'smooth' }); return; }
     if (!step) return;
-    e.preventDefault(); cancelAnimationFrame(frame); frame = 0; held = true;
+    e.preventDefault(); cancelAnimationFrame(frame); frame = 0; heldAt = null; held = true;
     picked = Math.min(+el.getAttribute('aria-valuemax')!, Math.max(0, Math.round(picked ?? 0) + step));
     showMoment();
     const at = picked * HW;
     if (at < el.scrollLeft + HW || at > el.scrollLeft + el.clientWidth - 2 * HW) el.scrollTo({ left: at - el.clientWidth / 2, behavior: 'smooth' });
   });
 }
-function backNow(): void { if (picked === null && !held) return; picked = null; held = false; showMoment(); }
+function backNow(): void { if (picked === null && !held) return; picked = null; held = false; heldAt = null; showMoment(); }
 
 // The view steps back as the page scrolls over it.
 function stepBack(): void {
@@ -985,7 +1001,7 @@ addEventListener('popstate', () => {
 function pick(id: string, from: 'rise' | 'left' | 'right' = 'rise'): void {
   dropLayers();
   activeId = id; saveActive(id); openDay = null; sheet = null; forgetErrors();
-  entrance = from; lastTemp = null; picked = null; held = false;
+  entrance = from; lastTemp = null; picked = null; held = false; heldAt = null;
   renderAll(); $('main').scrollTop = 0;
   void load(false);
 }

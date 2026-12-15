@@ -32,3 +32,24 @@ export async function checkStrip() {
     throw new Error(JSON.stringify({ follows, secondary, kept, escaped: !pinned() && hour() === 0 }));
   }
 }
+
+// Use only with a fixed synthetic forecast, an offline fetch stub and at least two days of hours.
+export function checkHeldClock() {
+  const now = Date.now;
+  const get = id => document.getElementById(id);
+  const key = key => get('strip').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  const refresh = () => document.dispatchEvent(new Event('visibilitychange'));
+  try {
+    key('PageDown');
+    const when = get('when').textContent;
+    Date.now = () => now() + 3600000;
+    refresh();
+    if (!when || get('when').textContent !== when || get('strip').getAttribute('aria-valuenow') !== '23') {
+      throw new Error('The selected time moved with the start of the ribbon.');
+    }
+  } finally {
+    Date.now = now;
+    key('Escape');
+    refresh();
+  }
+}
