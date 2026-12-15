@@ -64,14 +64,30 @@ fn starts_with_ci(url: &str, prefix: &str) -> bool {
     url.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(prefix))
 }
 
+// Only stable x.y.z labels can become part of a path or executable name.
+fn release_number(tag: &str) -> Option<&str> {
+    let v = tag.strip_prefix(['v', 'V']).unwrap_or(tag);
+    (v.split('.').count() == 3 && v.split('.').all(|p|
+        !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()) && p.parse::<u64>().is_ok()
+    )).then_some(v)
+}
+
+fn release_page(url: &str) -> bool {
+    let prefix = format!("https://github.com/{REPO}/releases/");
+    starts_with_ci(url, &prefix) && (&url[prefix.len()..] == "latest" ||
+        url[prefix.len()..].strip_prefix("tag/").and_then(release_number).is_some())
+}
+
 /// The setup among a release's assets, only from Tenki's own repository.
 fn setup_asset(release: &Value) -> Option<Asset> {
     let prefix = format!("https://github.com/{REPO}/releases/download/");
+    let tag = release["tag_name"].as_str()?;
+    let expected = format!("Tenki-Setup-{}.exe", release_number(tag)?);
     release["assets"].as_array().into_iter().flatten().find_map(|a| {
         let name = a["name"].as_str()?;
         let url = a["browser_download_url"].as_str()?;
-        let wanted = name.starts_with("Tenki-Setup-") && name.ends_with(".exe");
-        (wanted && starts_with_ci(url, &prefix)).then(|| Asset {
+        (name == expected && starts_with_ci(url, &prefix)
+            && url[prefix.len()..] == format!("{tag}/{expected}")).then(|| Asset {
             url: url.to_string(),
             size: a["size"].as_u64().unwrap_or(0),
             sha256: a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_ascii_lowercase),
@@ -93,7 +109,7 @@ fn signed_name(data: &[u8], sig_file: &str) -> Option<String> {
 /// every older version too, so a real signature alone isn't enough.
 fn is_newer_setup(name: &str) -> bool {
     let v = name.strip_prefix("Tenki-Setup-").and_then(|v| v.strip_suffix(".exe")).filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.'));
-    v.and_then(version).is_some_and(|v| Some(v) > version(env!("CARGO_PKG_VERSION")))
+    matches!((v.and_then(release_number).and_then(version), version(env!("CARGO_PKG_VERSION"))), (Some(a), Some(b)) if a > b)
 }
 
 /// Whether GitHub gave a size and a well-formed SHA-256: without both the download can't be checked, so it's never run.
@@ -139,11 +155,12 @@ fn latest() -> Result<(UpdateInfo, Option<Asset>), String> {
     resp.into_reader().take(4 << 20).read_to_string(&mut body).map_err(|e| unclear(e.to_string()))?;
     let r: Value = serde_json::from_str(&body).map_err(|e| unclear(e.to_string()))?;
     let tag = r["tag_name"].as_str().unwrap_or_default();
+    let number = release_number(tag).ok_or_else(|| unclear(String::new()))?;
     let current = env!("CARGO_PKG_VERSION").to_string();
     let newer = matches!((version(tag), version(&current)), (Some(a), Some(b)) if a > b);
     let asset = setup_asset(&r);
-    let page = r["html_url"].as_str().filter(|u| starts_with_ci(u, &format!("https://github.com/{REPO}/releases/"))).unwrap_or_default();
-    let info = UpdateInfo { current, latest: tag.trim_start_matches(['v', 'V']).to_string(), newer, page: page.to_string(), size: asset.as_ref().map_or(0, |a| a.size) };
+    let page = r["html_url"].as_str().filter(|u| release_page(u)).unwrap_or_default();
+    let info = UpdateInfo { current, latest: number.to_string(), newer, page: page.to_string(), size: asset.as_ref().map_or(0, |a| a.size) };
     Ok((info, asset))
 }
 
@@ -274,7 +291,7 @@ fn run_update(app: &AppHandle) -> Result<(), String> {
 /// Opens a release page of Tenki's own repository in the default browser.
 #[tauri::command]
 pub fn open_release_page(url: String) -> Result<(), String> {
-    if !starts_with_ci(&url, &format!("https://github.com/{REPO}/releases/")) || url.contains(['"', ' ', '^', '&', '%']) {
+    if !release_page(&url) {
         return Err("github".into());
     }
     // By full path, so no explorer.exe in the current folder or on PATH is picked up instead.
@@ -328,7 +345,7 @@ mod tests {
     #[test]
     fn the_setup_comes_only_from_tenkis_repository() {
         let release = |base: &str| {
-            serde_json::json!({ "assets": [
+            serde_json::json!({ "tag_name": "v0.8.0", "assets": [
                 { "name": "Tenki-Setup-0.8.0.exe.sig", "browser_download_url": format!("{base}/v0.8.0/Tenki-Setup-0.8.0.exe.sig"), "size": 9 },
                 { "name": "Tenki-Setup-0.8.0.exe", "browser_download_url": format!("{base}/v0.8.0/Tenki-Setup-0.8.0.exe"), "size": 5, "digest": format!("sha256:{}", "AB".repeat(32)) },
             ]})
@@ -338,12 +355,23 @@ mod tests {
             assert!(a.url.ends_with("/Tenki-Setup-0.8.0.exe"));
             assert_eq!((a.size, a.sha256.as_deref()), (5, Some("ab".repeat(32).as_str())));
         }
+        let mut mismatch = release("https://github.com/invictus-1/Tenki/releases/download");
+        mismatch["tag_name"] = Value::String("v0.9.0".to_string());
+        assert!(setup_asset(&mismatch).is_none());
         assert!(setup_asset(&release("https://github.com/someone/Tenki/releases/download")).is_none());
         assert!(setup_asset(&release("https://github.com/invictus-1/Tenki-x/releases/download")).is_none());
     }
 
     #[test]
     fn only_tenkis_release_pages_open() {
+        assert!(release_page("https://github.com/invictus-1/Tenki/releases/tag/v0.7.3"));
+        assert!(release_page("https://github.com/invictus-1/Tenki/releases/latest"));
+        for suffix in ["tag/", "tag/v0.7.3/extra", "tag/1..1", "tag/0.7.3?tab=more", "download/a", "../issues", "tag/v0.7.3#notes"] {
+            assert!(!release_page(&format!("https://github.com/{REPO}/releases/{suffix}")));
+        }
+        for v in ["99.0", "99..2", "99.1.1.1", "99.0.2-old", "99.0.2/next", "99.0.2:stream"] {
+            assert!(!is_newer_setup(&format!("Tenki-Setup-{v}.exe")));
+        }
         assert!(open_release_page("https://example.com/".into()).is_err());
         assert!(open_release_page("https://github.com/invictus-1/Tenki/releases/tag/v0.7.2\" & calc".into()).is_err());
         assert!(open_release_page("https://github.com/invictus-1/Kura/releases/tag/v1".into()).is_err());
