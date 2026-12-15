@@ -23,6 +23,19 @@ static PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tenki.exe.defl
 const VERSION: &str = env!("TENKI_VERSION");
 const APP_SIZE: &str = env!("TENKI_SIZE");
 const APP_EXE: &str = "tenki.exe";
+
+/// Whether this setup gave its own window a browser folder in `%TEMP%` (see `main`). Tenki started from here must not
+/// inherit it: it would keep that session's settings and places there, and lose them at its next start.
+static OWN_WEBVIEW_FOLDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Tenki itself, to start from the setup, with Tenki's own browser folder.
+fn app_command(exe: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(exe);
+    if OWN_WEBVIEW_FOLDER.load(std::sync::atomic::Ordering::Relaxed) {
+        cmd.env_remove("WEBVIEW2_USER_DATA_FOLDER");
+    }
+    cmd
+}
 const UNINSTALL_EXE: &str = "uninstall.exe";
 const RUN_VALUE: &str = "Tenki"; // the same value the app's "Start with Windows" switch writes
 const DATA_DIR: &str = "app.tenki.weather"; // the app's WebView data: settings, places, cached forecasts
@@ -287,7 +300,7 @@ fn stop_app(app: Option<&AppHandle>, dir: &Path, pct: f64) {
         return;
     }
     emit(app, pct, "closing", "");
-    let _ = quietly(|| std::process::Command::new(&exe).arg("--quit").spawn());
+    let _ = quietly(|| app_command(&exe).arg("--quit").spawn());
     let started = Instant::now();
     while !running(&exe).is_empty() && started.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(150));
@@ -388,7 +401,7 @@ fn silent() -> i32 {
     write_log("silent install", None);
     let result = do_install(None, &opts);
     if was_open {
-        let _ = quietly(|| std::process::Command::new(dir.join(APP_EXE)).arg("--tray").spawn());
+        let _ = quietly(|| app_command(&dir.join(APP_EXE)).arg("--tray").spawn());
     }
     match result {
         Ok(()) => 0,
@@ -506,7 +519,7 @@ fn patiently(mut f: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> 
 
 #[tauri::command]
 fn launch_app(app: AppHandle, dir: String) {
-    let _ = quietly(|| std::process::Command::new(PathBuf::from(dir).join(APP_EXE)).spawn());
+    let _ = quietly(|| app_command(&PathBuf::from(dir).join(APP_EXE)).spawn());
     app.exit(0);
 }
 
@@ -634,6 +647,7 @@ fn main() {
     // Keep the setup window's browser profile out of the app's folders.
     if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
         std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", std::env::temp_dir().join("tenki-setup-webview"));
+        OWN_WEBVIEW_FOLDER.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     tauri::Builder::default()
@@ -653,6 +667,18 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    /// Tenki started from the setup keeps its own browser folder, not the setup's in %TEMP%.
+    #[test]
+    fn tenki_never_gets_the_setups_browser_folder() {
+        use std::ffi::OsStr;
+        let exe = std::path::Path::new("tenki.exe");
+        let gets = |cmd: &std::process::Command| cmd.get_envs().find(|(k, _)| *k == OsStr::new("WEBVIEW2_USER_DATA_FOLDER")).map(|(_, v)| v.is_none());
+        assert_eq!(gets(&super::app_command(exe)), None, "the setup's own folder isn't set, so nothing changes");
+        super::OWN_WEBVIEW_FOLDER.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(gets(&super::app_command(exe)), Some(true), "set by the setup: removed for Tenki");
+        super::OWN_WEBVIEW_FOLDER.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
     use super::*;
     use std::fs;
 
