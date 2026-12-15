@@ -215,9 +215,34 @@ fn web_visible(w: &tauri::WebviewWindow, visible: bool) {
 #[cfg(all(desktop, not(windows)))]
 fn web_visible(_w: &tauri::WebviewWindow, _visible: bool) {}
 
+// Only the packaged page should be able to reach the phone's update bridge.
+// External release pages are opened separately by the system browser.
+#[cfg(any(target_os = "android", test))]
+fn local_page(url: &tauri::Url) -> bool {
+    url.username().is_empty() && url.password().is_none() && url.port().is_none()
+        && matches!(url.path(), "/" | "/index.html")
+        && matches!((url.scheme(), url.host_str()),
+            ("http" | "https", Some("tauri.localhost")) | ("tauri", Some("localhost")))
+}
+
+#[test]
+fn the_phone_bridge_stays_on_the_bundled_page() {
+    let allowed = |s: &str| local_page(&tauri::Url::parse(s).unwrap());
+    assert!(allowed("http://tauri.localhost/"));
+    assert!(allowed("https://tauri.localhost/index.html"));
+    assert!(allowed("tauri://localhost/"));
+    for wrong in ["https://example.org/", "https://tauri.localhost.example.org/", "http://tauri.localhost:1234/", "https://tauri.localhost/else", "data:text/html,Hi"] {
+        assert!(!allowed(wrong));
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_geolocation::init());
+    #[cfg(all(target_os = "android", not(debug_assertions)))]
+    let builder = builder.plugin(tauri::plugin::Builder::<tauri::Wry>::new("tenki-navigation")
+        .on_navigation(|_, url| local_page(url))
+        .build());
     #[cfg(mobile)]
     let builder = builder.invoke_handler(tauri::generate_handler![
         quit,
