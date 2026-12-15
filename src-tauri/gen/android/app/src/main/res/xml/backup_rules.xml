@@ -2,4 +2,6 @@
 <!-- The list of problems never leaves the phone, so it is no part of Android's backup either (up to Android 11). -->
 <full-backup-content>
     <exclude domain="root" path="Problems" />
+    <!-- Saved places and forecasts share the WebView profile. -->
+    <exclude domain="root" path="app_webview" />
 </full-backup-content>
