@@ -25,8 +25,9 @@ $password = $null
 & $keytool -genkeypair -keystore $jks -storetype PKCS12 -alias tenki -keyalg RSA -keysize 4096 -validity 36500 `
     -dname 'CN=Tenki, O=invictus-1' -storepass:file $pass -keypass:file $pass | Out-Null
 if ($LASTEXITCODE -ne 0) { Remove-Item $pass -Force; throw 'keytool failed. Nothing was kept.' }
-# Only this account may read them.
-foreach ($f in $jks, $pass) { icacls $f /inheritance:r /grant:r "${env:USERNAME}:(R,W)" | Out-Null }
+# Only this account may read them. By its SID: a PC and an account with the same name would mix them up.
+$me = '*' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+foreach ($f in $jks, $pass) { icacls $f /inheritance:r /grant:r "${me}:(R,W)" | Out-Null }
 ''
 'Tenki has its Android key:'
 "  $jks"
