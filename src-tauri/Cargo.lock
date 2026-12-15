@@ -3850,6 +3850,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "ureq",
  "webview2-com",
+ "windows",
  "windows-core",
  "winreg 0.52.0",
 ]

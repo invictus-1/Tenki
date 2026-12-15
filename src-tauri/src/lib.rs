@@ -11,6 +11,142 @@ mod trouble;
 #[cfg(windows)]
 mod update;
 
+#[cfg(windows)]
+mod placement {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Placement {
+        x: i32,
+        y: i32,
+        w: u32,
+        h: u32,
+        max: bool,
+    }
+
+    impl Placement {
+        fn parse(v: &str) -> Option<Placement> {
+            let p: Vec<&str> = v.split_whitespace().collect();
+            let [x, y, w, h, max] = p[..] else { return None };
+            Some(Placement { x: x.parse().ok()?, y: y.parse().ok()?, w: w.parse().ok()?, h: h.parse().ok()?, max: max == "1" })
+        }
+        fn text(&self) -> String {
+            format!("{} {} {} {} {}", self.x, self.y, self.w, self.h, self.max as u8)
+        }
+    }
+
+    struct Desk {
+        x: i32, y: i32, w: u32, h: u32, scale: f64,
+    }
+
+    impl Desk {
+        fn new(m: &tauri::Monitor) -> Self {
+            // WINDOWPLACEMENT uses workspace coordinates, including for left taskbars.
+            Self { x: m.position().x, y: m.position().y, w: m.work_area().size.width,
+                h: m.work_area().size.height, scale: m.scale_factor() }
+        }
+        fn contains(&self, p: Placement) -> bool {
+            p.w > 0 && p.h > 0 && p.x >= self.x && p.y >= self.y &&
+                i64::from(p.x) + i64::from(p.w) <= i64::from(self.x) + i64::from(self.w) &&
+                i64::from(p.y) + i64::from(p.h) <= i64::from(self.y) + i64::from(self.h)
+        }
+        fn fit(&self, mut p: Placement, frame: (u32, u32), center: bool) -> (Placement, f64) {
+            let zoom = self.scale.min(self.w.saturating_sub(frame.0) as f64 / 360.)
+                .min(self.h.saturating_sub(frame.1) as f64 / 560.);
+            let here = self.contains(p) && !center;
+            p.w = p.w.max((360. * zoom).ceil() as u32 + frame.0).min(self.w);
+            p.h = p.h.max((560. * zoom).ceil() as u32 + frame.1).min(self.h);
+            let dx = (self.w - p.w) as i32;
+            let dy = (self.h - p.h) as i32;
+            p.x = self.x.saturating_add(if here { p.x.saturating_sub(self.x).min(dx) } else { dx / 2 });
+            p.y = self.y.saturating_add(if here { p.y.saturating_sub(self.y).min(dy) } else { dy / 2 });
+            (p, zoom)
+        }
+    }
+
+    #[test]
+    fn restored_window_fits_the_work_area_on_another_screen() {
+        let left = Desk { x: -1920, y: 0, w: 1920, h: 1040, scale: 1.0 };
+        let p = Placement::parse("-1600 40 1280 820 1").unwrap();
+        assert_eq!(left.fit(p, (16, 39), false).0, p);
+        let main = Desk { x: 0, y: 0, w: 1024, h: 680, scale: 1.5 };
+        let (fit, scale) = main.fit(p, (16, 39), true);
+        assert!(main.contains(fit) && fit.max && scale < 1.5);
+        assert!(!main.contains(Placement { x: i32::MAX, w: u32::MAX, ..p }));
+    }
+
+    #[cfg(windows)]
+    fn normal_bounds(handle: *mut std::ffi::c_void) -> Option<(Placement, bool)> {
+        use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
+        let mut native = WINDOWPLACEMENT::default();
+        native.length = std::mem::size_of_val(&native) as u32;
+        unsafe { GetWindowPlacement(HWND(handle), &mut native) }.ok()?;
+        let r = native.rcNormalPosition;
+        Some((Placement { x: r.left, y: r.top, w: r.right.checked_sub(r.left)?.try_into().ok()?,
+            h: r.bottom.checked_sub(r.top)?.try_into().ok()?,
+            max: native.showCmd == SW_SHOWMAXIMIZED.0 as u32 || native.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0 },
+            native.showCmd == SW_SHOWMINIMIZED.0 as u32))
+    }
+
+    fn path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+        use tauri::Manager;
+        let root = if std::env::var_os("TENKI_TEST_INSTANCE").is_some() {
+            std::path::PathBuf::from(std::env::var_os("WEBVIEW2_USER_DATA_FOLDER")?)
+        } else {
+            app.path().app_local_data_dir().ok()?
+        };
+        Some(root.join("tenki-window-v1.txt"))
+    }
+
+    pub(super) fn save(w: &tauri::WebviewWindow) -> Option<()> {
+        use std::io::Write;
+        use tauri::Manager;
+        if !w.is_visible().ok()? { return None; }
+        let file = path(w.app_handle())?;
+        let (p, minimized) = normal_bounds(w.hwnd().ok()?.0)?;
+        if p.w == 0 || p.h == 0 { return None; }
+        let screen = w.available_monitors().ok()?.into_iter()
+            .find(|m| Desk::new(m).contains(p)).and_then(|m| m.name().cloned()).unwrap_or_default();
+        std::fs::create_dir_all(file.parent()?).ok()?;
+        let tmp = file.with_extension(format!("{}.new", std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos()));
+        let mut out = std::fs::File::create_new(&tmp).ok()?;
+        writeln!(out, "{}\n{}\n{}", p.text(), minimized, screen).ok()?;
+        out.sync_all().ok()?;
+        drop(out);
+        std::fs::rename(tmp, file).ok()
+    }
+
+    pub(super) fn restore(w: &tauri::WebviewWindow, cold: bool) -> Option<()> {
+        use tauri::Manager;
+        use windows::Win32::{Foundation::{HWND, RECT}, UI::WindowsAndMessaging::*};
+        let saved = std::fs::read_to_string(path(w.app_handle())?).unwrap_or_default();
+        let mut lines = saved.lines();
+        let old = lines.next().and_then(Placement::parse);
+        let min = lines.next() == Some("true") && old.is_some() && cold;
+        let screen = lines.next().map(str::to_owned);
+        let outer = w.outer_size().ok()?;
+        let inner = w.inner_size().ok()?;
+        let frame = (outer.width.saturating_sub(inner.width), outer.height.saturating_sub(inner.height));
+        let p = old.unwrap_or(Placement { x: 0, y: 0, w: outer.width, h: outer.height, max: false });
+        let here = w.available_monitors().ok()?.into_iter().find(|m| old.is_some() && Desk::new(m).contains(p)
+            && screen.as_ref().is_none_or(|name| name.is_empty() || m.name() == Some(name)));
+        let center = here.is_none();
+        let area = Desk::new(&here.or_else(|| w.primary_monitor().ok().flatten())?);
+        let (p, scale) = area.fit(p, frame, center);
+        if scale <= 0. { return None; }
+        let _ = w.set_min_size(Some(tauri::PhysicalSize::new((360. * scale) as u32, (560. * scale) as u32)));
+        let _ = w.set_zoom(scale / area.scale);
+        let mut native = WINDOWPLACEMENT::default();
+        native.length = std::mem::size_of_val(&native) as u32;
+        native.rcNormalPosition = RECT { left: p.x, top: p.y, right: p.x.checked_add(p.w as i32)?, bottom: p.y.checked_add(p.h as i32)? };
+        native.showCmd = (if min { SW_SHOWMINIMIZED } else if p.max { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL }).0 as u32;
+        if min && p.max { native.flags = WPF_RESTORETOMAXIMIZED; }
+        unsafe { SetWindowPlacement(HWND(w.hwnd().ok()?.0), &native) }.ok()?;
+        if !min { let _ = w.set_focus(); }
+        super::web_visible(w, !min);
+        Some(())
+    }
+}
+
 #[cfg(desktop)]
 mod tray {
     use tauri::{
@@ -26,6 +162,10 @@ mod tray {
     /// Bring the main window back from the tray.
     pub fn show(app: &AppHandle) {
         if let Some(w) = app.get_webview_window("main") {
+            #[cfg(windows)]
+            if !w.is_visible().unwrap_or(true) && super::placement::restore(&w, false).is_some() {
+                return;
+            }
             let _ = w.unminimize();
             let _ = w.show();
             let _ = w.set_focus();
@@ -84,6 +224,12 @@ mod tray {
         }
         // Started by Windows at sign-in (`--tray`): stay in the tray. Started by hand: open the window.
         if !std::env::args().any(|a| a == "--tray") {
+            #[cfg(windows)]
+            if let Some(w) = app.get_webview_window("main") {
+                if super::placement::restore(&w, !wants_settings()).is_some() {
+                    return Ok(());
+                }
+            }
             show(app.handle());
         } else if let Some(w) = app.get_webview_window("main") {
             // A window that was never shown still draws unless its web view is told it is hidden.
@@ -306,6 +452,8 @@ pub fn run() {
             match event {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
+                    #[cfg(windows)]
+                    let _ = placement::save(&w);
                     let _ = window.hide();
                     web_visible(&w, false);
                 }
@@ -319,7 +467,14 @@ pub fn run() {
             }
         });
 
-    builder.build(tauri::generate_context!()).expect("error while running Tenki").run(|_, event| {
+    builder.build(tauri::generate_context!()).expect("error while running Tenki").run(|_app, event| {
+        #[cfg(windows)]
+        if let tauri::RunEvent::ExitRequested { .. } = &event {
+            use tauri::Manager;
+            if let Some(w) = _app.get_webview_window("main") {
+                let _ = placement::save(&w);
+            }
+        }
         if let tauri::RunEvent::Exit = event {
             problems::finish();
         }
