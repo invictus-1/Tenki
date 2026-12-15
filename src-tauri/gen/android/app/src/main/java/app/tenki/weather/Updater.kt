@@ -54,41 +54,53 @@ class Updater(private val activity: Activity, private val web: WebView) {
     private var confirm: Intent? = null
 
     @JavascriptInterface
-    fun check() = thread {
-        try {
-            val (apk, page) = latest()
-            found = apk
-            send(JSONObject().put("kind", "checked").put("current", current).put("latest", apk?.version ?: current)
-                .put("newer", apk != null && newer(apk.version, current)).put("page", page))
-        } catch (e: Stop) { error(e.word) } catch (e: Exception) { error("github") }
+    @Synchronized
+    fun check() {
+        if (busy) return
+        busy = true
+        found = null
+        thread {
+            val result = try {
+                val (apk, page) = latest()
+                found = apk
+                JSONObject().put("kind", "checked").put("current", current).put("latest", apk?.version ?: current)
+                    .put("newer", apk != null && newer(apk.version, current)).put("page", page)
+            } catch (e: Exception) {
+                JSONObject().put("kind", "error").put("why", if (e is Stop) e.word else "github")
+            }
+            busy = false
+            send(result)
+        }
     }
 
     @JavascriptInterface
+    @Synchronized
     fun install() {
         if (busy) return
         val apk = found?.takeIf { newer(it.version, current) } ?: return error("newest")
         busy = true
         thread {
-            val file = File(activity.cacheDir, "Tenki.apk")
+            var failure: String? = null
+            val file = File(activity.cacheDir, "Tenki-${java.util.UUID.randomUUID()}.apk")
             try {
                 if (apk.size <= 0 || apk.size > 300L shl 20 || apk.sha256?.length != 64) throw Stop("unsigned")
                 download(apk, file)
                 verify(file, apk.version)
-                commit(file)
+                commit(file, apk)
             } catch (e: Exception) {
-                busy = false
-                error(if (e is Stop) e.word else "offline")
+                failure = if (e is Stop) e.word else "offline"
             } finally {
                 file.delete() // the installer has its own copy
                 File(file.path + ".part").delete()
             }
+            failure?.let { busy = false; error(it) }
         }
     }
 
     /** Only Tenki's own release pages, in the browser. */
     @JavascriptInterface
     fun open(url: String) {
-        if (!url.startsWith("https://github.com/$repo/releases/")) return
+        if (!releasePage(url)) return
         activity.runOnUiThread { try { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {} }
     }
 
@@ -106,21 +118,39 @@ class Updater(private val activity: Activity, private val web: WebView) {
 
     private fun latest(): Pair<Apk?, String> {
         val r = JSONObject(get(testFeed ?: "https://api.github.com/repos/$repo/releases/latest"))
-        val tag = r.optString("tag_name").removePrefix("v").removePrefix("V")
-        val page = r.optString("html_url").takeIf { it.startsWith("https://github.com/$repo/releases/") } ?: ""
+        val label = r.optString("tag_name")
+        val tag = label.removePrefix("v").removePrefix("V")
+        if (!stable(tag) || label !in listOf(tag, "v$tag", "V$tag")) throw Stop("github")
+        val page = r.optString("html_url").takeIf { releasePage(it) } ?: ""
         val assets = r.optJSONArray("assets") ?: return null to page
         for (i in 0 until assets.length()) {
             val a = assets.getJSONObject(i)
             val name = a.optString("name")
             val url = a.optString("browser_download_url")
-            if (name == "Tenki-$tag.apk" && allowed(url)) {
+            if (name == "Tenki-$tag.apk" && allowed(url, label, name)) {
                 return Apk(tag, url, a.optLong("size"), a.optString("digest").removePrefix("sha256:").lowercase().ifEmpty { null }) to page
             }
         }
         return null to page
     }
 
-    private fun allowed(url: String) = url.startsWith(downloads) || (debug && testFeed != null && url.startsWith("http://127.0.0.1:"))
+    private fun stable(s: String): Boolean = s.split('.').let { parts ->
+        parts.size == 3 && parts.all { it.isNotEmpty() && it.all { c -> c in '0'..'9' } && it.toIntOrNull() != null }
+    }
+
+    private fun releasePage(url: String): Boolean {
+        val base = "https://github.com/$repo/releases/"
+        if (url == base + "latest") return true
+        if (!url.startsWith(base + "tag/")) return false
+        val tag = url.removePrefix(base + "tag/")
+        return stable(if (tag.startsWith("v", ignoreCase = true)) tag.drop(1) else tag)
+    }
+
+    private fun allowed(url: String, label: String, name: String): Boolean =
+        url == "$downloads$label/$name" || (debug && testFeed != null && runCatching {
+            val u = URL(url)
+            u.protocol == "http" && u.host == "127.0.0.1" && u.userInfo == null && u.port > 0
+        }.getOrDefault(false))
 
     private fun connect(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout = 15_000
@@ -183,6 +213,10 @@ class Updater(private val activity: Activity, private val web: WebView) {
         val theirs = archiveInfo(apk.path, flags) ?: throw Stop("key")
         if (theirs.packageName != activity.packageName || theirs.versionName != version) throw Stop("key")
         val mine = packageInfo(activity.packageName, flags) ?: throw Stop("key")
+        @Suppress("DEPRECATION")
+        val advances = if (Build.VERSION.SDK_INT >= 28) theirs.longVersionCode > mine.longVersionCode
+            else theirs.versionCode > mine.versionCode
+        if (!advances || !newer(version, mine.versionName ?: throw Stop("key"))) throw Stop("key")
         if (certs(theirs).isEmpty() || certs(theirs) != certs(mine)) throw Stop("key")
     }
 
@@ -190,16 +224,21 @@ class Updater(private val activity: Activity, private val web: WebView) {
         if (Build.VERSION.SDK_INT >= 28) p.signingInfo?.apkContentsSigners?.map { it.toByteArray().toList() }?.toSet() ?: emptySet()
         else @Suppress("DEPRECATION") p.signatures?.map { it.toByteArray().toList() }?.toSet() ?: emptySet()
 
-    private fun commit(apk: File) {
+    private fun commit(apk: File, expected: Apk) {
         val installer = activity.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(activity.packageName)
         val id = try { installer.createSession(params) } catch (e: Exception) { throw Stop("install") }
         try {
             installer.openSession(id).use { s ->
-                s.openWrite("tenki.apk", 0, apk.length()).use { out ->
-                    apk.inputStream().use { it.copyTo(out) }
+                val hash = MessageDigest.getInstance("SHA-256")
+                val size = s.openWrite("tenki.apk", 0, expected.size).use { out ->
+                    val sent = java.security.DigestInputStream(apk.inputStream(), hash).use { it.copyTo(out) }
                     s.fsync(out)
+                    sent
+                }
+                if (size != expected.size || hash.digest().joinToString("") { "%02x".format(it) } != expected.sha256) {
+                    throw Stop("damaged")
                 }
                 val status = Intent(action).setPackage(activity.packageName)
                 val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
@@ -208,6 +247,7 @@ class Updater(private val activity: Activity, private val web: WebView) {
             send(JSONObject().put("kind", "installing"))
         } catch (e: Exception) {
             try { installer.abandonSession(id) } catch (_: Exception) {}
+            if (e is Stop) throw e
             throw Stop("install")
         }
     }
