@@ -56,7 +56,7 @@ class Updater(private val activity: Activity, private val web: WebView) {
     @JavascriptInterface
     @Synchronized
     fun check() {
-        if (busy) return
+        if (busy) return error("working") // the page would wait on "Checking…" for good
         busy = true
         found = null
         thread {
@@ -76,7 +76,7 @@ class Updater(private val activity: Activity, private val web: WebView) {
     @JavascriptInterface
     @Synchronized
     fun install() {
-        if (busy) return
+        if (busy) return error("working")
         val apk = found?.takeIf { newer(it.version, current) } ?: return error("newest")
         busy = true
         thread {

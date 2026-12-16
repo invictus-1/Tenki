@@ -848,7 +848,7 @@ type PhoneSays = { kind: 'checked'; current: string; latest: string; newer: bool
   else {
     const during = upd.s === 'getting' ? 'update-download' : 'update-check';
     const what = ({ save: 'update-download', damaged: 'update-unsafe', key: 'update-unsafe', unsigned: 'update-unsafe', install: 'update-start' } as const)[m.why as 'save'] ?? during;
-    if (m.why !== 'cancelled' && m.why !== 'newest') noteProblem(what);
+    if (m.why !== 'cancelled' && m.why !== 'newest' && m.why !== 'working') noteProblem(what);
     upd = { s: 'error', why: m.why };
   }
   paintUpd();

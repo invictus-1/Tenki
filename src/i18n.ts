@@ -141,6 +141,7 @@ const S: Record<string, [string, string, string]> = {
   updNote: ['Only when you press it: Tenki asks GitHub for its newest version, and checks the download against the 生活 Suite signature before running it.', '押したときだけ、Tenki は GitHub に最新版を問い合わせます。ダウンロードしたものは、実行する前に生活 Suite の署名で確認します。', '仅在按下时，Tenki 才会向 GitHub 查询最新版本，并在运行前用生活 Suite 的签名核对下载内容。'],
   updNotePhone: ['Only when you press it: Tenki asks GitHub for its newest version, and checks that the download is Tenki, signed with its own key, before Android installs it.', '押したときだけ、Tenki は GitHub に最新版を問い合わせます。Android がインストールする前に、ダウンロードしたものが Tenki 自身の鍵で署名された Tenki であることを確認します。', '仅在按下时，Tenki 才会向 GitHub 查询最新版本，并在 Android 安装前核对下载内容是用 Tenki 自己的密钥签名的 Tenki。'],
   'upd.offline': ["Couldn't reach GitHub. Check the internet connection and try again.", 'GitHub に接続できませんでした。インターネット接続を確認して、もう一度お試しください。', '无法连接 GitHub。请检查网络连接后重试。'],
+  'upd.working': ['An update is already under way.', 'すでにアップデート中です。', '更新已在进行中。'],
   'upd.busy': ['GitHub is busy right now. Try again in a few minutes.', 'GitHub が混み合っています。数分後にもう一度お試しください。', 'GitHub 暂时繁忙。请几分钟后再试。'],
   'upd.github': ["GitHub's answer couldn't be read. Try again later.", 'GitHub の応答を読み取れませんでした。しばらくしてからもう一度お試しください。', '无法读取 GitHub 的回应。请稍后再试。'],
   'upd.none': ['No setup has been published for this version yet. Try again later.', 'このバージョンのセットアップはまだ公開されていません。しばらくしてからもう一度お試しください。', '此版本的安装程序尚未发布。请稍后再试。'],

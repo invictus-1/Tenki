@@ -290,7 +290,7 @@ static INSTALLING: AtomicBool = AtomicBool::new(false);
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
     if INSTALLING.swap(true, Ordering::SeqCst) {
-        return Err("busy".into());
+        return Err("working".into());
     }
     let handle = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || run_update(&handle)).await.unwrap_or_else(|_| Err("save".into()));
