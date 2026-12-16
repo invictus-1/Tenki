@@ -115,13 +115,15 @@ mod placement {
         std::fs::rename(tmp, file).ok()
     }
 
-    pub(super) fn restore(w: &tauri::WebviewWindow, cold: bool) -> Option<()> {
+    /// Opens the window where it was, normal or maximized. Never minimized: a Tenki started by hand opens to be seen
+    /// (the suite's rule), and a start with Windows stays in the tray without a window at all.
+    pub(super) fn restore(w: &tauri::WebviewWindow) -> Option<()> {
         use tauri::Manager;
         use windows::Win32::{Foundation::{HWND, RECT}, UI::WindowsAndMessaging::*};
         let saved = std::fs::read_to_string(path(w.app_handle())?).unwrap_or_default();
         let mut lines = saved.lines();
         let old = lines.next().and_then(Placement::parse);
-        let min = lines.next() == Some("true") && old.is_some() && cold;
+        let _minimized = lines.next();
         let screen = lines.next().map(str::to_owned);
         let outer = w.outer_size().ok()?;
         let inner = w.inner_size().ok()?;
@@ -138,11 +140,10 @@ mod placement {
         let mut native = WINDOWPLACEMENT::default();
         native.length = std::mem::size_of_val(&native) as u32;
         native.rcNormalPosition = RECT { left: p.x, top: p.y, right: p.x.checked_add(p.w as i32)?, bottom: p.y.checked_add(p.h as i32)? };
-        native.showCmd = (if min { SW_SHOWMINIMIZED } else if p.max { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL }).0 as u32;
-        if min && p.max { native.flags = WPF_RESTORETOMAXIMIZED; }
+        native.showCmd = (if p.max { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL }).0 as u32;
         unsafe { SetWindowPlacement(HWND(w.hwnd().ok()?.0), &native) }.ok()?;
-        if !min { let _ = w.set_focus(); }
-        super::web_visible(w, !min);
+        let _ = w.set_focus();
+        super::web_visible(w, true);
         Some(())
     }
 }
@@ -163,7 +164,7 @@ mod tray {
     pub fn show(app: &AppHandle) {
         if let Some(w) = app.get_webview_window("main") {
             #[cfg(windows)]
-            if !w.is_visible().unwrap_or(true) && super::placement::restore(&w, false).is_some() {
+            if !w.is_visible().unwrap_or(true) && super::placement::restore(&w).is_some() {
                 return;
             }
             let _ = w.unminimize();
@@ -226,7 +227,7 @@ mod tray {
         if !std::env::args().any(|a| a == "--tray") {
             #[cfg(windows)]
             if let Some(w) = app.get_webview_window("main") {
-                if super::placement::restore(&w, !wants_settings()).is_some() {
+                if super::placement::restore(&w).is_some() {
                     return Ok(());
                 }
             }
