@@ -142,6 +142,9 @@ mod placement {
         native.rcNormalPosition = RECT { left: p.x, top: p.y, right: p.x.checked_add(p.w as i32)?, bottom: p.y.checked_add(p.h as i32)? };
         native.showCmd = (if p.max { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL }).0 as u32;
         unsafe { SetWindowPlacement(HWND(w.hwnd().ok()?.0), &native) }.ok()?;
+        // SetWindowPlacement shows the window behind the framework's back; say so to it too, or a later
+        // show() may think there is nothing to do and the window stays hidden.
+        let _ = w.show();
         let _ = w.set_focus();
         super::web_visible(w, true);
         Some(())
@@ -180,10 +183,14 @@ mod tray {
         if has("--quit") {
             app.exit(0);
         } else if !has("--tray") {
-            show(app);
-            if has("--settings") {
-                let _ = app.emit("open-settings", ());
-            }
+            // Window calls belong on the main thread, wherever this message arrived.
+            let (handle, settings) = (app.clone(), has("--settings"));
+            let _ = app.run_on_main_thread(move || {
+                show(&handle);
+                if settings {
+                    let _ = handle.emit("open-settings", ());
+                }
+            });
         }
     }
 
