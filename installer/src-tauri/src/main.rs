@@ -237,7 +237,19 @@ fn check_dir(dir: &str) -> anyhow::Result<PathBuf> {
 
 fn registered(dir: &Path) -> bool {
     dir.file_name().is_some() && direct(dir) &&
-        reg::get(uninstall_key(), "InstallLocation").is_some_and(|s| Path::new(s.trim_matches('"')) == dir)
+        reg::get(uninstall_key(), "InstallLocation").is_some_and(|s| same_dir(Path::new(s.trim_matches('"')), dir))
+}
+
+/// Windows doesn't care about upper and lower case in folder names, so neither does this.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let low = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    low(a) == low(b)
+}
+
+#[test]
+fn folders_differing_only_in_case_are_the_same() {
+    assert!(same_dir(Path::new(r"C:\Users\Sample\AppData\Local\Tenki"), Path::new(r"c:\users\sample\appdata\local\TENKI\")));
+    assert!(!same_dir(Path::new(r"C:\Users\Sample\Tenki"), Path::new(r"C:\Users\Sample\Tenki2")));
 }
 
 fn put_file(path: &Path, mut input: impl std::io::Read) -> anyhow::Result<()> {
@@ -246,10 +258,31 @@ fn put_file(path: &Path, mut input: impl std::io::Read) -> anyhow::Result<()> {
     let tick = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
     let tmp = parent.join(format!("tenki-{}-{tick}.new", std::process::id()));
     let mut out = std::fs::File::create_new(&tmp)?;
-    std::io::copy(&mut input, &mut out)?;
-    out.sync_all()?;
+    let done = (|| -> anyhow::Result<()> {
+        std::io::copy(&mut input, &mut out)?;
+        out.sync_all()?;
+        Ok(())
+    })();
     drop(out);
-    patiently(|| std::fs::rename(&tmp, path))?;
+    // A failed copy or swap would otherwise leave the half-written file in the install folder for good.
+    let done = done.and_then(|()| Ok(patiently(|| std::fs::rename(&tmp, path))?));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
+#[test]
+fn a_failed_swap_leaves_no_staged_file() -> anyhow::Result<()> {
+    let tick = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+    let dir = std::env::temp_dir().join(format!("tenki-stage-fail-{tick}"));
+    std::fs::create_dir(&dir)?;
+    // A folder where the file should go: the swap fails.
+    std::fs::create_dir(dir.join("sample.bin"))?;
+    std::fs::write(dir.join("sample.bin").join("inside"), b"x")?;
+    assert!(put_file(&dir.join("sample.bin"), &b"complete"[..]).is_err());
+    let left: Vec<_> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
+    assert_eq!(left, vec![std::ffi::OsString::from("sample.bin")]);
     Ok(())
 }
 
@@ -469,8 +502,13 @@ fn silent(open: bool) -> i32 {
         if result.is_ok() {
             let _ = quietly(|| app_command(&dir.join(APP_EXE)).spawn());
         }
-    } else if was_open && result.is_ok() {
-        let _ = quietly(|| app_command(&dir.join(APP_EXE)).arg("--tray").spawn());
+    } else if was_open {
+        // The files are swapped in whole, so after a failure the old Tenki is still there: bring it back to the
+        // tray rather than leave it gone until the next sign-in, but only from a folder without links.
+        let exe = dir.join(APP_EXE);
+        if result.is_ok() || (direct(&exe) && exe.is_file()) {
+            let _ = quietly(|| app_command(&exe).arg("--tray").spawn());
+        }
     }
     match result {
         Ok(()) => 0,
