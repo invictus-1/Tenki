@@ -159,6 +159,7 @@ mod tray {
         tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
         AppHandle, Emitter, Manager, Wry,
     };
+    use std::sync::{atomic::{AtomicBool, Ordering}, Mutex, MutexGuard};
 
     /// The tray menu's entries, kept so they can follow the app's language.
     pub struct Entries(MenuItem<Wry>, MenuItem<Wry>);
@@ -177,20 +178,101 @@ mod tray {
         }
     }
 
+    /// Tenki was asked to quit. Closing for an update doesn't count: the setup opens Tenki again itself.
+    static LEAVING: AtomicBool = AtomicBool::new(false);
+    /// A start that reached this copy and hasn't been answered with a window yet. If this copy is
+    /// quitting, it opens Tenki again for it once it has closed, or the start would be lost.
+    static WAITING: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+    fn waiting() -> MutexGuard<'static, Option<Vec<String>>> {
+        WAITING.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn has(args: &[String], flag: &str) -> bool {
+        args.iter().any(|a| a == flag)
+    }
+
+    /// Quit for good, as asked by the person or by Tenki Setup.
+    pub fn leave(app: &AppHandle) {
+        LEAVING.store(true, Ordering::SeqCst);
+        app.exit(0);
+    }
+
+    /// Which start is kept: the newest, but one by hand isn't replaced by a quiet one, and `--quit` takes it back.
+    pub(crate) fn keep(before: Option<Vec<String>>, args: &[String]) -> Option<Vec<String>> {
+        if has(args, "--quit") {
+            None
+        } else if before.is_some() && has(args, "--tray") {
+            before
+        } else {
+            Some(args.to_vec())
+        }
+    }
+
     /// What a second launch asks of the copy that is already running.
     pub fn second(app: &AppHandle, args: &[String]) {
-        let has = |flag: &str| args.iter().any(|a| a == flag);
-        if has("--quit") {
-            app.exit(0);
-        } else if !has("--tray") {
-            // Window calls belong on the main thread, wherever this message arrived.
-            let (handle, settings) = (app.clone(), has("--settings"));
-            let _ = app.run_on_main_thread(move || {
-                show(&handle);
-                if settings {
-                    let _ = handle.emit("open-settings", ());
-                }
-            });
+        {
+            let mut w = waiting();
+            *w = keep(w.take(), args);
+        }
+        if has(args, "--quit") {
+            return leave(app);
+        }
+        // Windows hands this over ahead of a click on X or Quit that came first but is still in line.
+        // From another thread, the answer waits its turn behind them.
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || answer(&handle));
+        });
+    }
+
+    fn answer(app: &AppHandle) {
+        if LEAVING.load(Ordering::SeqCst) {
+            return; // `closed` sees to it
+        }
+        let Some(args) = waiting().take() else { return };
+        if !has(&args, "--tray") {
+            show(app);
+            if has(&args, "--settings") {
+                let _ = app.emit("open-settings", ());
+            }
+        }
+    }
+
+    /// Tenki has closed, all but its process: takes in the starts already on their way, lets later ones
+    /// open their own Tenki, and opens Tenki again if one is still waiting.
+    pub fn closed(app: &AppHandle) {
+        #[cfg(windows)]
+        {
+            use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, MSG, PM_NOREMOVE};
+            let _ = unsafe { PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE) };
+        }
+        tauri_plugin_single_instance::destroy(app);
+        if !LEAVING.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(args) = waiting().take() else { return };
+        let Ok(exe) = std::env::current_exe() else { return };
+        #[cfg(windows)]
+        gone(&format!("{}-sim", app.config().identifier));
+        let _child = std::process::Command::new(exe).args(args.iter().skip(1)).spawn();
+        #[cfg(windows)]
+        if let Ok(child) = _child {
+            let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id()) };
+        }
+    }
+
+    /// The start that was just taken in holds on to "Tenki is running" until it has ended, and a new Tenki
+    /// that still saw it would end too. Waits for that, two seconds at most.
+    #[cfg(windows)]
+    fn gone(name: &str) {
+        use windows::Win32::{Foundation::CloseHandle, System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE}};
+        let name = windows_core::HSTRING::from(name);
+        for _ in 0..200 {
+            let Ok(h) = (unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name) }) else { return };
+            let _ = unsafe { CloseHandle(h) };
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
 
@@ -210,7 +292,7 @@ mod tray {
             .show_menu_on_left_click(false)
             .on_menu_event(|app, event| match event.id.as_ref() {
                 "open" => show(app),
-                "quit" => app.exit(0),
+                "quit" => leave(app),
                 _ => {}
             })
             .on_tray_icon_event(|tray, event| {
@@ -227,7 +309,7 @@ mod tray {
         // `--quit` asks a running copy to close (Tenki Setup uses it before replacing the exe).
         // If this is the only copy, there is nothing to close.
         if std::env::args().any(|a| a == "--quit") {
-            app.handle().exit(0);
+            leave(app.handle());
             return Ok(());
         }
         // Started by Windows at sign-in (`--tray`): stay in the tray. Started by hand: open the window.
@@ -339,6 +421,9 @@ fn failure(e: &(dyn std::error::Error + 'static)) -> (bool, i32) {
 /// Close the app. On Android this is the "Leave" button of the prompt shown when back is pressed on the main screen.
 #[tauri::command]
 fn quit(app: tauri::AppHandle) {
+    #[cfg(desktop)]
+    tray::leave(&app);
+    #[cfg(mobile)]
     app.exit(0);
 }
 
@@ -485,6 +570,9 @@ pub fn run() {
         }
         if let tauri::RunEvent::Exit = event {
             problems::finish();
+            // After that, so a Tenki that opens now doesn't think this one crashed.
+            #[cfg(desktop)]
+            tray::closed(_app);
         }
     });
 }
@@ -493,6 +581,19 @@ pub fn run() {
 mod tests {
     use super::failure;
     use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn a_start_is_kept_until_it_is_answered() {
+        let args = |flag: &str| ["tenki.exe", flag].iter().filter(|a| !a.is_empty()).map(|a| a.to_string()).collect::<Vec<_>>();
+        let keep = super::tray::keep;
+        assert_eq!(keep(None, &args("")), Some(args("")));
+        assert_eq!(keep(None, &args("--tray")), Some(args("--tray")));
+        assert_eq!(keep(Some(args("--tray")), &args("")), Some(args("")));
+        // Not swapped for a quiet start, and gone once someone asks to quit after it.
+        assert_eq!(keep(Some(args("")), &args("--tray")), Some(args("")));
+        assert_eq!(keep(Some(args("")), &args("--quit")), None);
+        assert_eq!(keep(None, &args("--quit")), None);
+    }
 
     /// An address that fails says where a place is, so only numbers come back.
     #[test]
