@@ -13,6 +13,7 @@
 //! `--update` is the same, started by Tenki's own "Update now": afterwards it opens Tenki's window. If it fails,
 //! the setup's window opens instead, so the person sees what happened.
 
+mod alt;
 mod webview2;
 
 use anyhow::Context;
@@ -790,6 +791,10 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Launch { mode: if uninstalling { "uninstall" } else { "install" }, theme, dir })
         .invoke_handler(tauri::generate_handler![info, install, launch_app, uninstall, quit])
+        .setup(|app| {
+            app.webview_windows().values().for_each(alt::opens_no_menu);
+            Ok(())
+        })
         .build(tauri::generate_context!())
         .expect("error while starting Tenki Setup")
         .run(move |_app, event| {
