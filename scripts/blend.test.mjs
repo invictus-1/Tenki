@@ -22,7 +22,7 @@ function raw(hours, per) {
 }
 
 test('v3 preserves measured calm and missing gusts separately after a cache round trip', () => {
-  const fc = blend(raw(24, (_, i) => ({ temperature_2m: 12, wind_gusts_10m: i === 0 ? null : 0 })), 0);
+  const fc = blend(raw(24, (_, i) => ({ temperature_2m: 12, wind_gusts_10m: i === 1 ? null : 0 })), 0);
   const copy = JSON.parse(JSON.stringify(fc));
   assert.equal(copy.v, 3);
   assert.deepEqual(copy.hours.slice(0, 2).map(h => [h.gust, h.hasGust]), [[0, false], [0, true]]);
@@ -76,8 +76,8 @@ test('now is found in the place\'s own time zone and eased toward the next hour'
 });
 
 test('a day splits its water into rain and snow', () => {
-  // Hours 0-11: 1 mm of rain each. Hours 12-23: 0.7 cm of snow each (1 mm of water).
-  const fc = blend(raw(24, (_m, i) => ({ temperature_2m: 1, precipitation: 1, snowfall: i < 12 ? 0 : 0.7, weather_code: i < 12 ? 61 : 71 })), 0);
+  // Hours 0-11: 1 mm of rain each. Hours 12-23: 0.7 cm of snow each (1 mm of water). Told in the row after each hour.
+  const fc = blend(raw(24, (_m, i) => ({ temperature_2m: 1, precipitation: 1, snowfall: i < 13 ? 0 : 0.7, weather_code: i < 13 ? 61 : 71 })), 0);
   const d = fc.days[0];
   assert.deepEqual([d.precip, d.rain, d.snow], [24, 12, 8.4]);
 });

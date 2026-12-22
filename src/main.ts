@@ -20,7 +20,7 @@ import './ds/bundle.js';
 import themes from './ds/themes.json';
 import { version as VERSION } from '../package.json';
 import { STRONG, WINDY, peakGust, windScale } from './wind';
-import { agreement, current, ended, isWet, nowIndex, MODELS, type Day, type Forecast, type Hour, type Kind } from './blend';
+import { agreement, current, ended, hourAt, hourPart, nextChange, nowIndex, placeTime, MODELS, type Day, type Forecast, type Hour, type Kind } from './blend';
 import { fetchForecast, FetchError, locate, searchPlaces, type FailKind, type Trip } from './api';
 import { compass, LANGS, setLang, t, weekday } from './i18n';
 import type { SceneState } from './scene';
@@ -145,16 +145,13 @@ const WARN ='<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
 
 // ---------- pieces ----------
 function summary(fc: Forecast, i: number): string {
-  const c = kindName(fc.hours[i].kind), wet = isWet(fc.hours[i].kind);
-  for (let j = i + 1; j < Math.min(i + 13, fc.hours.length); j++) {
-    const h = fc.hours[j];
-    if (wet && !isWet(h.kind)) return t('until', { c, t: hhmm(h.time) });
-    if (!wet && isWet(h.kind)) return t('from', { c, w: kindName(h.kind).toLowerCase(), t: hhmm(h.time) });
-  }
-  return c;
+  const c = kindName(fc.hours[i].kind), next = nextChange(fc.hours, i);
+  if (!next) return c;
+  const h = fc.hours[next.at];
+  return next.dry ? t('until', { c, t: hhmm(h.time) }) : t('from', { c, w: kindName(h.kind).toLowerCase(), t: hhmm(h.time) });
 }
 
-const clockAt = (fc: Forecast): string => new Date(Date.now() + fc.offset * 1000).toISOString().slice(11, 16);
+const clockAt = (fc: Forecast): string => hhmm(placeTime(fc, Date.now()));
 
 function agreementLine(hs: Hour[]): { a: ReturnType<typeof agreement>; head: string } {
   const a = agreement(hs);
@@ -263,7 +260,7 @@ function ribbon(fc: Forecast, i: number): string {
   hs.forEach((h, j) => {
     if (!h.isDay && from < 0) from = j;
     if ((h.isDay || j === n - 1) && from >= 0) { nights += `<rect x="${from * HW}" width="${(j - from) * HW}" height="${TH}"/>`; from = -1; }
-    const date = h.time.slice(0, 10), day = fc.days.find((d) => d.date === date), p = pop5(h.pop), first = j > 0 && h.time.endsWith('T00:00');
+    const date = h.time.slice(0, 10), day = fc.days.find((d) => d.date === date), p = pop5(h.pop), first = j > 0 && date !== hs[j - 1].time.slice(0, 10); // in some places the clocks change at midnight, and 00:00 is missing
     if (first) marks += `<line class="rb-day" x1="${j * HW}" x2="${j * HW}" y2="${TH}"/>`;
     for (const [s, rise] of [[day?.sunrise, true], [day?.sunset, false]] as const) {
       if (!s || s.slice(0, 13) !== h.time.slice(0, 13) || (j === 0 && s.slice(14, 16) < clockAt(fc).slice(3))) continue;
@@ -288,7 +285,7 @@ function ribbon(fc: Forecast, i: number): string {
 /** An hour picked on the ribbon, counted from now (fractions allowed); null is now. `held` by a click, it stays until the next click somewhere else. */
 let picked: number | null = null, held = false, shownKey = '';
 // Match the local date as well as the hour after the ribbon advances or a forecast is replaced.
-let heldAt: string | null = null;
+let heldAt: number | null = null; // the moment of the hour: its text can come twice when the clocks go back
 
 /** Where the sun is and what the weather is doing at a minute of a day; honours a preview chosen in Settings. */
 function sceneOf(kindNow: Kind, isDay: boolean, day: Day | undefined, minute: number): { state: SceneState; kind: Kind } {
@@ -333,10 +330,10 @@ function turnArrow(to: number): void {
 function showMoment(): void {
   const p = active(), fc = p ? forecastOf(p.id) : null, at = document.getElementById('at');
   if (!fc || !at) { if (!fc) plainView(); return; }
-  const now = Date.now(), i = nowIndex(fc, now), part = +clockAt(fc).slice(3) / 60, last = fc.hours.length - 1 - i;
+  const now = Date.now(), i = nowIndex(fc, now), part = hourPart(fc, now), last = fc.hours.length - 1 - i;
   if (held && heldAt !== null) {
-    const index = fc.hours.findIndex((h) => h.time === heldAt);
-    if (index < i) {
+    const index = Math.round((heldAt - hourAt(fc, 0)) / 3600000);
+    if (index < i || index >= fc.hours.length) {
       heldAt = null; picked = null; held = false;
     } else {
       picked = index - i;
@@ -344,7 +341,7 @@ function showMoment(): void {
   }
   const live = picked === null, f = picked === null ? part : Math.min(last, Math.max(0, picked)), n = live ? 0 : Math.round(f), j = i + n; // the hour closest to the pointer
   const h = live ? current(fc, now) : fc.hours[j];
-  heldAt = held ? h.time : null;
+  heldAt = held ? hourAt(fc, j) : null;
   const day = fc.days.find((d) => d.date === h.time.slice(0, 10)), previewing = demo.base !== null || demo.hour !== null;
   const v = sceneOf(h.kind, h.isDay, day, (+h.time.slice(11, 13) + f - n + 24) * 60 % 1440);
   setLook(v.state.sun);
@@ -426,9 +423,10 @@ function tiles(fc: Forecast, i: number, h: Hour, day: Day | undefined, live: boo
   // The moon's age from a known new moon (6 January 2000, 18:14 UTC); good to a few hours.
   const MONTH = 29.530589 * 86400000, utc = Date.parse(`${h.time}:00Z`) - fc.offset * 1000;
   const ph = (((utc - 947182440000) % MONTH) + MONTH) % MONTH / MONTH, k = Math.cos(ph * 2 * Math.PI), grow = ph < 0.5;
+  // South of the equator it is lit from the other side.
   // One outer edge, one inner edge: the inner one bulges toward the dark side once more than half is lit.
   const lit = `M40,12A28,28 0 0 ${grow ? 1 : 0} 40,68A${Math.abs(k * 28).toFixed(1)},28 0 0 ${(k > 0) === grow ? 0 : 1} 40,12Z`;
-  out.push(tile(t('moon'), String(Math.round((1 - k) * 50)), '%', t(`moon.${Math.round(ph * 8) % 8}`), `<circle class="g-back" cx="40" cy="40" r="28"/><path class="g-moon" d="${lit}"/><g class="g-crater"><circle cx="33" cy="30" r="5"/><circle cx="48" cy="44" r="7"/><circle cx="34" cy="53" r="3.500"/></g>`));
+  out.push(tile(t('moon'), String(Math.round((1 - k) * 50)), '%', t(`moon.${Math.round(ph * 8) % 8}`), `<circle class="g-back" cx="40" cy="40" r="28"/><path class="g-moon"${(active()?.lat ?? 0) < 0 ? ' transform="matrix(-1 0 0 1 80 0)"' : ''} d="${lit}"/><g class="g-crater"><circle cx="33" cy="30" r="5"/><circle cx="48" cy="44" r="7"/><circle cx="34" cy="53" r="3.500"/></g>`));
   if (day?.sunrise && day.sunset) {
     const span = daylight(day), a0 = span[0], len = span[1] - a0, m = inLight(live ? minutes(`0000-00-00T${clockAt(fc)}`) : +h.time.slice(11, 13) * 60, span);
     const f = (m - a0) / Math.max(1, len), g = Math.min(1, Math.max(0, f)), off = f > 0 && f < 1 ? '' : ' sun-down';
@@ -972,6 +970,7 @@ function pushLayer(): void { if (!ANDROID) history.pushState({ layer: ++depth },
 /** Close the top layer the way the back button would. */
 function back(): void { if (depth > 0) history.back(); else closeTop(); }
 function closeTop(): void {
+  locateSeq++;
   if (sheet) { sheet = sheet === 'problems' ? 'settings' : null; renderSheet(); } else if (openDay) { openDay = null; renderMain(); }
 }
 /** Forget every open layer's history entry (used when the screen changes underneath them). */
@@ -999,6 +998,7 @@ addEventListener('popstate', () => {
 };
 
 function pick(id: string, from: 'rise' | 'left' | 'right' = 'rise'): void {
+  locateSeq++;
   dropLayers();
   activeId = id; saveActive(id); openDay = null; sheet = null; forgetErrors();
   entrance = from; lastTemp = null; picked = null; held = false; heldAt = null;
@@ -1020,14 +1020,18 @@ function removePlace(id: string): void {
   void load(false);
 }
 
+let locateSeq = 0; // a place picked, a sheet closed or opened, or a second press: an answer to an earlier press no longer counts
 async function useLocation(): Promise<void> {
   const say = (s: string): void => { for (const id of ['sheet-msg', 'welcome-msg']) { const m = document.getElementById(id); if (m) m.textContent = s; } };
   say('…');
+  const asked = ++locateSeq;
   try {
     const at = await locate(), lat = Math.round(at.lat * 100) / 100, lon = Math.round(at.lon * 100) / 100; // about a kilometre is enough
-    dropForecast('here'); cache.delete('here'); // a new position must not show the old one's forecast
+    if (asked !== locateSeq) return; // it can take a while: whoever has moved on since stays where they are
+    const was = places.find((p) => p.id === 'here');
+    if (!was || was.lat !== lat || was.lon !== lon) { dropForecast('here'); cache.delete('here'); } // a new position must not show the old one's forecast
     addPlace({ id: 'here', name: '', region: `${lat.toFixed(2)}, ${lon.toFixed(2)}`, lat, lon, here: true });
-  } catch { say(t('locDenied')); }
+  } catch { if (asked === locateSeq) say(t('locDenied')); }
 }
 
 let searchTimer = 0, searchSeq = 0;
@@ -1040,7 +1044,7 @@ function onSearch(q: string, wait = 250): void {
   const min = /[^\x00-\x7f]/.test(q) ? 1 : 2; // one character is a word in Japanese and Chinese
   if (q.length < min) { results = []; foundFor = ''; renderResults(); return; }
   searchTimer = window.setTimeout(async () => {
-    let msg = '';
+    let msg = '', failed = false;
     try {
       const r = await searchPlaces(q, settings.lang);
       if (seq !== searchSeq) return;
@@ -1048,13 +1052,16 @@ function onSearch(q: string, wait = 250): void {
       if (!r.length) msg = t('noPlaces');
     } catch (e) {
       if (seq !== searchSeq) return;
-      results = [];
-      msg = t(`why.${e instanceof FetchError && e.kind === 'timeout' ? 'timeout' : 'network'}`);
+      results = []; failed = true;
+      msg = t(`why.${e instanceof FetchError ? e.kind : 'network'}`, { d: `HTTP ${e instanceof FetchError ? e.number : ''}` });
     }
-    foundFor = q; chosen = 0;
+    foundFor = failed ? '' : q; chosen = 0; // after an error, Enter asks again
     if (addFirst && results[0] && sheet === 'places') addPlace(results[0]); else renderResults(msg);
   }, wait);
 }
+
+/** Forgets what was found, and an answer that is still on its way. */
+function stopSearch(): void { clearTimeout(searchTimer); searchSeq++; addFirst = false; results = []; foundFor = ''; }
 
 function askAutostart(): void {
   if (DESKTOP) void import('@tauri-apps/plugin-autostart').then((a) => a.isEnabled()).then((v) => { if (v !== autostart) { autostart = v; if (sheet === 'settings') renderSheet(); } }).catch(() => {});
@@ -1072,7 +1079,7 @@ document.addEventListener('click', (e) => {
   if (!el) return;
   const id = el.dataset.id ?? '';
   switch (el.dataset.act) {
-    case 'places': if (!sheet) pushLayer(); sheet = 'places'; results = []; foundFor = ''; renderSheet(); break;
+    case 'places': if (!sheet) pushLayer(); sheet = 'places'; stopSearch(); renderSheet(); break;
     case 'demo': {
       // Preview a kind of weather in the shoreline and sky; an empty value returns to the live forecast.
       const val = el.dataset.val ?? '';

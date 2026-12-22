@@ -53,7 +53,7 @@ const S: Record<string, [string, string, string]> = {
   'lv.5': ['Very high', 'とても高い', '很高'],
   nOfM: ['{a} of {n} models', '{n}モデル中{a}', '{n} 个模型中 {a} 个'],
   tempWithin: ['Temperature within ±{v}°', '気温差 ±{v}° 以内', '温差 ±{v}° 以内'],
-  rainIn: ['rain in {a} of {n} models', '{n}モデル中{a}が雨', '{n} 个模型中 {a} 个有雨'],
+  rainIn: ['rain or snow in {a} of {n} models', '{n}モデル中{a}が雨か雪', '{n} 个模型中 {a} 个有雨或雪'],
   wind: ['Wind', '風', '风'],
   gusts: ['gusts {v}', '最大瞬間 {v}', '阵风 {v}'],
   humidity: ['Humidity', '湿度', '湿度'],

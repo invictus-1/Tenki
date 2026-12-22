@@ -73,8 +73,9 @@ export interface Day {
 export interface Forecast {
   v: 3;
   fetchedAt: number;
-  offset: number;     // utc offset of the place, seconds
+  offset: number;     // utc offset of the place when it was asked, seconds
   tz: string;
+  start?: number;     // the moment the first hour begins; the others follow hour by hour. Missing in older caches
   hours: Hour[];
   days: Day[];
 }
@@ -130,14 +131,34 @@ function mostCommon<T>(items: T[]): T | undefined {
 const r1 = (v: number): number => Math.round(v * 10) / 10;
 const r2 = (v: number): number => Math.round(v * 100) / 100; // hourly amounts keep two decimals so day totals add up
 
+const HOUR = 3600000;
+const stamp = (ms: number, offset: number): string => new Date(ms + offset * 1000).toISOString().slice(0, 16);
+/** The utc offset of a time zone at a moment, in seconds. A zone this device doesn't know keeps the offset the answer came with. */
+function offsetAt(tz: string, ms: number, fallback: number): number {
+  try {
+    const p: Record<string, number> = {};
+    for (const x of new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(ms)) p[x.type] = +x.value;
+    const local = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+    return Number.isFinite(local) ? Math.round((local - Math.floor(ms / 1000) * 1000) / 1000) : fallback;
+  } catch { return fallback; }
+}
+
 /** Blend a raw Open-Meteo response (requested with `models=` so every key carries a model suffix). */
 export function blend(raw: any, fetchedAt: number): Forecast {
   const h = raw.hourly ?? {};
-  const times: string[] = h.time ?? [];
+  const offset: number = raw.utc_offset_seconds ?? 0, tz: string = raw.timezone ?? 'UTC';
+  // Open-Meteo writes every time with the offset of today, also those after the clocks change. Here each gets its own.
+  const sent: string[] = h.time ?? [], moment = (time: string): number => Date.parse(`${time}:00Z`) - offset * 1000;
+  const changes = sent.length > 0 && [sent[0], sent[sent.length - 1]].some((x) => offsetAt(tz, moment(x), offset) !== offset);
+  const local = (time: string): string => (changes ? stamp(moment(time), offsetAt(tz, moment(time), offset)) : time);
+  const times = sent.map(local);
   const col = (v: string, i: number): (number | null)[] => MODELS.map((m) => h[`${v}_${m.id}`]?.[i] ?? null);
   const med = (v: string, i: number): number | null => { const a = nums(col(v, i)); return a.length ? median(a) : null; };
 
-  const hours: Hour[] = [];
+  /** Rain, snow, their chance and gusts are told for the hour before their row, so an hour finds its own in the next one. */
+  const after = (v: string, i: number): (number | null)[] => { const a = col(v, i + 1); return nums(a).length || i + 1 < times.length ? a : col(v, i); };
+
+  const hours: Hour[] = [], rains: number[] = []; // mm of an hour that fall as rain, not rounded: small errors would add up over a day
   for (let i = 0; i < times.length; i++) {
     const temps = col('temperature_2m', i);
     const t = nums(temps);
@@ -146,28 +167,35 @@ export function blend(raw: any, fetchedAt: number): Forecast {
     const tMed = quantile(sorted, 0.5);
     const spread = t.length >= 3 ? (quantile(sorted, 0.9) - quantile(sorted, 0.1)) / 2 : (sorted[sorted.length - 1] - sorted[0]) / 2;
 
-    const amounts = col('precipitation', i);
+    const amounts = after('precipitation', i);
     const a = nums(amounts);
     let has = 0, wet = 0;
     temps.forEach((v, m) => { if (v !== null) has |= 1 << m; });
     amounts.forEach((v, m) => { if (v !== null && v >= 0.1) wet |= 1 << m; });
     const vote = a.length ? (a.filter((v) => v >= 0.1).length / a.length) * 100 : 0;
-    const probs = nums(col('precipitation_probability', i));
+    const probs = nums(after('precipitation_probability', i));
     // Half the models' own (ensemble-based) probabilities, half the share of models that actually produce rain.
     const pop = Math.round(probs.length ? (mean(probs) + vote) / 2 : vote);
 
     const isDay = (nums(col('is_day', i))[0] ?? 1) === 1;
-    const bases = nums(col('weather_code', i)).map(baseOf);
+    // The code of a row means its own moment for clouds and fog, but the hour before for anything that falls.
+    const codes = col('weather_code', i), next = after('weather_code', i);
+    const bases = codes.flatMap((c, m): Base[] => {
+      const own = c === null ? null : baseOf(c), then = next[m] === null ? null : baseOf(next[m]!);
+      const b = then && WET.includes(then) ? then : own && !WET.includes(own) ? own : then ?? own;
+      return b ? [b] : [];
+    });
     let base = mostCommon(bases) ?? 'cloudy';
     const wetBases = bases.filter((b) => WET.includes(b));
     if (WET.includes(base) && pop < 25) base = 'cloudy';
     else if (!WET.includes(base) && pop >= 60 && wetBases.length) base = mostCommon(wetBases)!;
 
     const dirs = nums(col('wind_direction_10m', i));
-    const gust = med('wind_gusts_10m', i);
+    const gusts = nums(after('wind_gusts_10m', i)), gust = gusts.length ? median(gusts) : null;
+    const flakes = nums(after('snowfall', i)), water = a.length ? mean(a) : 0, snow = flakes.length ? mean(flakes) : 0;
+    rains.push(Math.max(0, water - snow * SNOW_MM_PER_CM));
     hours.push({
-      time: times[i], temp: r1(tMed), feels: r1(med('apparent_temperature', i) ?? tMed), pop, precip: a.length ? r2(mean(a)) : 0,
-      snow: ((sn) => (sn.length ? r2(mean(sn)) : 0))(nums(col('snowfall', i))),
+      time: times[i], temp: r1(tMed), feels: r1(med('apparent_temperature', i) ?? tMed), pop, precip: r2(water), snow: r2(snow),
       kind: toKind(base, isDay), isDay,
       wind: Math.round(med('wind_speed_10m', i) ?? 0), gust: Math.round(gust ?? 0), hasGust: gust !== null, dir: dirs.length ? circularMean(dirs) : 0,
       hum: Math.round(med('relative_humidity_2m', i) ?? 0), dew: r1(med('dew_point_2m', i) ?? 0), pres: Math.round(med('pressure_msl', i) ?? 0),
@@ -180,7 +208,7 @@ export function blend(raw: any, fetchedAt: number): Forecast {
   const sun = (i: number): [string | null, string | null] => {
     for (const m of MODELS) {
       const up = d[`sunrise_${m.id}`]?.[i], down = d[`sunset_${m.id}`]?.[i];
-      if (up && down) return up.slice(11) === down.slice(11) ? [null, null] : [up, down];
+      if (up && down) return up.slice(11) === down.slice(11) ? [null, null] : [local(up), local(down)];
     }
     return [null, null];
   };
@@ -196,14 +224,14 @@ export function blend(raw: any, fetchedAt: number): Forecast {
       days.push({
         date, lo: Math.min(...hs.map((x) => x.temp)), hi: Math.max(...hs.map((x) => x.temp)),
         pop: Math.max(...hs.map((x) => x.pop)), precip: r1(hs.reduce((s, x) => s + x.precip, 0)),
-        rain: r1(hs.reduce((s, x) => s + Math.max(0, x.precip - x.snow * SNOW_MM_PER_CM), 0)),
+        rain: r1(rains.slice(from, to).reduce((s, x) => s + x, 0)),
         snow: r1(hs.reduce((s, x) => s + x.snow, 0)), kind: dayKind(hs),
         uv: uvs.length ? Math.max(...uvs) : null, sunrise, sunset, from, to,
       });
     }
     from = to;
   }
-  return { v: 3, fetchedAt, offset: raw.utc_offset_seconds ?? 0, tz: raw.timezone ?? 'UTC', hours, days };
+  return { v: 3, fetchedAt, offset, tz, start: sent.length ? moment(sent[0]) : fetchedAt, hours, days };
 }
 
 /** One condition for a whole day, judged on its daylight hours. */
@@ -233,22 +261,37 @@ export function agreement(hs: Hour[]): Agreement {
   };
 }
 
-/** True once the forecast's last hour has passed: it says nothing about the weather now. */
-export function ended(fc: Forecast, now: number): boolean {
-  return new Date(now + fc.offset * 1000).toISOString().slice(0, 13) > fc.hours[fc.hours.length - 1].time.slice(0, 13);
-}
+/** The moment the first hour begins. Older caches have only its text and the one offset. */
+const startOf = (fc: Forecast): number => fc.start ?? Date.parse(`${fc.hours[0].time}:00Z`) - fc.offset * 1000;
+/** The moment an hour begins. */
+export const hourAt = (fc: Forecast, i: number): number => startOf(fc) + i * HOUR;
+/** The time at the place, "2026-11-10T14:30". */
+export const placeTime = (fc: Forecast, now: number): string => stamp(now, offsetAt(fc.tz, now, fc.offset));
 
-/** Index of the hour that contains `now` at the place. */
+/** True once the forecast's last hour has passed: it says nothing about the weather now. */
+export const ended = (fc: Forecast, now: number): boolean => now >= hourAt(fc, fc.hours.length);
+
+/** Index of the hour that contains `now`. */
 export function nowIndex(fc: Forecast, now: number): number {
-  const key = new Date(now + fc.offset * 1000).toISOString().slice(0, 13);
-  const i = fc.hours.findIndex((x) => x.time.startsWith(key));
-  return i < 0 ? 0 : i;
+  const i = Math.floor((now - startOf(fc)) / HOUR);
+  return i < 0 || i >= fc.hours.length ? 0 : i;
 }
+/** How much of the hour that contains `now` has passed, 0..1. */
+export const hourPart = (fc: Forecast, now: number): number => ((((now - startOf(fc)) % HOUR) + HOUR) % HOUR) / HOUR;
 
 /** Current conditions: this hour's values with temperature eased toward the next hour. */
 export function current(fc: Forecast, now: number): Hour {
   const i = nowIndex(fc, now), a = fc.hours[i], b = fc.hours[i + 1];
   if (!b) return a;
-  const f = new Date(now + fc.offset * 1000).getUTCMinutes() / 60;
+  const f = hourPart(fc, now);
   return { ...a, temp: r1(a.temp + (b.temp - a.temp) * f), feels: r1(a.feels + (b.feels - a.feels) * f) };
+}
+
+/** When the weather next turns within twelve hours: into something that falls, into another kind of it, or dry. */
+export function nextChange(hours: Pick<Hour, 'kind'>[], i: number): { at: number; dry: boolean } | null {
+  // Drizzle and rain take turns all day long; that is no news.
+  const what = (k: Kind): string => (!isWet(k) ? 'dry' : k === 'drizzle' ? 'rain' : k);
+  const own = what(hours[i].kind);
+  for (let j = i + 1; j < Math.min(i + 13, hours.length); j++) if (what(hours[j].kind) !== own) return { at: j, dry: !isWet(hours[j].kind) };
+  return null;
 }
