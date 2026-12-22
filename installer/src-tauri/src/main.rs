@@ -148,7 +148,34 @@ fn error_number(e: &anyhow::Error) -> Option<i32> {
 
 // ---- careful with links and damaged programs ------------------------------------------
 
-/// Whether this runs with an administrator's rights. Tenki Setup never asks for them, but someone can start it that way.
+/// Whether someone chose "Run as administrator". Not where Windows gives every program those rights.
+fn raised() -> bool {
+    use std::ffi::c_void;
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+        fn GetTokenInformation(token: *mut c_void, what: i32, into: *mut c_void, room: u32, size: *mut u32) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn CloseHandle(h: *mut c_void) -> i32;
+    }
+    const TOKEN_QUERY: u32 = 8;
+    const TOKEN_ELEVATION_TYPE: i32 = 18;
+    const FULL: i32 = 2;
+    let (mut token, mut kind, mut size) = (std::ptr::null_mut(), 0i32, 0);
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return true;
+        }
+        let asked = GetTokenInformation(token, TOKEN_ELEVATION_TYPE, (&raw mut kind).cast(), 4, &mut size);
+        CloseHandle(token);
+        asked == 0 || kind == FULL
+    }
+}
+
+/// Whether this has an administrator's rights, also where Windows gives them to every program.
 fn admin() -> bool {
     unsafe { windows::Win32::UI::Shell::IsUserAnAdmin().as_bool() }
 }
@@ -812,6 +839,13 @@ fn main() {
         let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
     let args: Vec<String> = std::env::args().collect();
+    if raised() {
+        // The folder, the shortcuts and Tenki itself are this user's, and any program of theirs can change them.
+        if !args.iter().any(|a| a == "--silent") {
+            webview2::normal_start();
+        }
+        std::process::exit(1);
+    }
     let arg_after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
     let me = std::env::current_exe().unwrap_or_default();
     let named_uninstall = me.file_name().map(|n| n.eq_ignore_ascii_case(UNINSTALL_EXE)).unwrap_or(false);

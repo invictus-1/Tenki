@@ -477,6 +477,10 @@ fn the_phone_bridge_stays_on_the_bundled_page() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    if trouble::windows::refuses(std::env::args().any(|a| a == "--tray" || a == "--quit")) {
+        std::process::exit(1);
+    }
     let builder = tauri::Builder::default().plugin(tauri_plugin_geolocation::init());
     #[cfg(all(target_os = "android", not(debug_assertions)))]
     let builder = builder.plugin(tauri::plugin::Builder::<tauri::Wry>::new("tenki-navigation")

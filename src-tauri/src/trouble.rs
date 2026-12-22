@@ -163,7 +163,7 @@ pub fn app_problem(what: &str, number: i32) {
 }
 
 #[cfg(windows)]
-mod windows {
+pub(crate) mod windows {
     use std::ffi::c_void;
 
     type SubclassProc = unsafe extern "system" fn(*mut c_void, u32, usize, isize, usize, usize) -> isize;
@@ -216,5 +216,23 @@ mod windows {
             CloseHandle(token);
             asked == 0 || kind == FULL
         }
+    }
+
+    /// Tenki's files belong to this user, and any program of theirs can change them: nothing here may run with an
+    /// administrator's rights. Says so, unless it was started without a window, and gives back whether to stop.
+    pub fn refuses(quiet: bool) -> bool {
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBoxW(owner: *mut c_void, text: *const u16, title: *const u16, kind: u32) -> i32;
+        }
+        if !raised() {
+            return false;
+        }
+        if !quiet {
+            let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+            let text = wide("Close this window and open Tenki normally, without Run as administrator. This also applies to setup and removal.");
+            unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), wide("Tenki").as_ptr(), 0x40) };
+        }
+        true
     }
 }
