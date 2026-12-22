@@ -813,13 +813,19 @@ async function updateTray(): Promise<void> {
   } catch { noteProblem('tray'); /* the tray is a nicety; the app works without it */ }
 }
 
+/** Why an update stopped. The phone has its own words where Windows' would mislead. */
+function updWhy(why: string): string {
+  for (const key of DESKTOP ? [`upd.${why}`] : [`updPhone.${why}`, `upd.${why}`]) if (t(key) !== key) return t(key);
+  return t('upd.github');
+}
+
 function updRow(): string {
   const busy = upd.s === 'checking' || upd.s === 'getting' || upd.s === 'starting';
   let line = '', more = '';
   if (upd.s === 'checking') line = t('updChecking');
   else if (upd.s === 'getting') line = t('updGetting', { p: updDone });
   else if (upd.s === 'starting') line = t(DESKTOP ? 'updStarting' : 'updPhone');
-  else if (upd.s === 'error') line = t(`upd.${upd.why}`) === `upd.${upd.why}` ? t('upd.github') : t(`upd.${upd.why}`);
+  else if (upd.s === 'error') line = updWhy(upd.why);
   else if (upd.s === 'done' && !upd.newer) line = t('updNewest', { v: upd.current });
   else if (upd.s === 'done') {
     line = t('updOut', { v: upd.latest, c: upd.current });
@@ -935,7 +941,7 @@ async function load(force: boolean): Promise<void> {
     if (open()) {
       failKind = err.kind; failStatus = err.number; status = 'error';
       clearTimeout(retryTimer);
-      retryTimer = window.setTimeout(() => void load(true), RETRY_S[Math.min(fails++, RETRY_S.length - 1)] * 1000);
+      retryTimer = window.setTimeout(() => { if (DESKTOP || !document.hidden) void load(true); }, RETRY_S[Math.min(fails++, RETRY_S.length - 1)] * 1000);
     }
   } finally {
     loading.delete(key);
@@ -1196,7 +1202,8 @@ $('main').addEventListener('touchend', (e) => {
 
 // Keep "now" current and refresh stale data while the window is visible.
 // A hidden window (running as the tray widget) still refreshes, so the tray temperature stays right.
-const tick = (): void => { if (!document.hidden) { renderMain(); renderBar(); } void updateTray(); void load(false); };
+// The phone has no tray: nothing to keep right there while nobody looks.
+const tick = (): void => { if (document.hidden && !DESKTOP) return; if (!document.hidden) { renderMain(); renderBar(); } void updateTray(); void load(status === 'error' && !document.hidden); };
 setInterval(tick, 5 * 60 * 1000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && picked !== null) { backNow(); document.getElementById('strip')?.scrollTo(0, 0); } // opened again, it shows now

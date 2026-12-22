@@ -17,6 +17,7 @@ import android.net.Uri
 import android.os.Build
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -116,22 +117,33 @@ class Updater(private val activity: Activity, private val web: WebView) {
     }
     fun unregister() = try { activity.unregisterReceiver(receiver) } catch (_: Exception) {}
 
+    /** The newest release with a phone file, and its page. A newer one without is for Windows only. */
     private fun latest(): Pair<Apk?, String> {
-        val r = JSONObject(get(testFeed ?: "https://api.github.com/repos/$repo/releases/latest"))
-        val label = r.optString("tag_name")
-        val tag = label.removePrefix("v").removePrefix("V")
-        if (!stable(tag) || label !in listOf(tag, "v$tag", "V$tag")) throw Stop("github")
-        val page = r.optString("html_url").takeIf { releasePage(it) } ?: ""
-        val assets = r.optJSONArray("assets") ?: return null to page
-        for (i in 0 until assets.length()) {
-            val a = assets.getJSONObject(i)
-            val name = a.optString("name")
-            val url = a.optString("browser_download_url")
-            if (name == "Tenki-$tag.apk" && allowed(url, label, name)) {
-                return Apk(tag, url, a.optLong("size"), a.optString("digest").removePrefix("sha256:").lowercase().ifEmpty { null }) to page
+        val text = get(testFeed ?: "https://api.github.com/repos/$repo/releases?per_page=30").trim()
+        val list = if (text.startsWith("[")) JSONArray(text) else JSONArray().put(JSONObject(text))
+        var best: Pair<Apk?, String> = null to ""
+        var known = false
+        for (n in 0 until list.length()) {
+            val r = list.getJSONObject(n)
+            if (r.optBoolean("draft") || r.optBoolean("prerelease")) continue
+            val label = r.optString("tag_name")
+            val tag = label.removePrefix("v").removePrefix("V")
+            if (!stable(tag) || label !in listOf(tag, "v$tag", "V$tag")) continue
+            known = true
+            if (best.first?.let { newer(tag, it.version) } == false) continue
+            val assets = r.optJSONArray("assets") ?: continue
+            for (i in 0 until assets.length()) {
+                val a = assets.getJSONObject(i)
+                val name = a.optString("name")
+                val url = a.optString("browser_download_url")
+                if (name == "Tenki-$tag.apk" && allowed(url, label, name)) {
+                    best = Apk(tag, url, a.optLong("size"), a.optString("digest").removePrefix("sha256:").lowercase().ifEmpty { null }) to
+                        (r.optString("html_url").takeIf { releasePage(it) } ?: "")
+                }
             }
         }
-        return null to page
+        if (!known) throw Stop("github")
+        return best
     }
 
     private fun stable(s: String): Boolean = s.split('.').let { parts ->

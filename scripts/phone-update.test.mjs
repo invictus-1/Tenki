@@ -15,6 +15,14 @@ test('the phone clears the old result and ties the release to one download', () 
   assert.match(readFileSync(root + 'proguard-rules.pro', 'utf8'), /Updater \{\s*@android.webkit.JavascriptInterface <methods>/);
 });
 
+test('the phone looks for the newest release that has a phone file, not only at the newest', () => {
+  const latest = source.slice(source.indexOf('private fun latest('), source.indexOf('private fun stable('));
+  assert.match(latest, /releases\?per_page=30/);
+  assert.ok(!latest.includes('releases/latest'));
+  assert.match(latest, /optBoolean\("draft"\) \|\| r\.optBoolean\("prerelease"\)\) continue/);
+  assert.match(latest, /newer\(tag, it\.version\)/);
+});
+
 test('the APK must advance and the bytes copied to the session must match', () => {
   assert.ok(source.includes('theirs.longVersionCode > mine.longVersionCode'));
   assert.ok(source.includes('certs(theirs) != certs(mine)'));

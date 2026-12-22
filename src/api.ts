@@ -126,11 +126,19 @@ export async function searchPlaces(name: string, lang: Lang): Promise<Place[]> {
 export async function locate(): Promise<{ lat: number; lon: number }> {
   if ('__TAURI_INTERNALS__' in window && /Android/i.test(navigator.userAgent)) {
     const geo = await import('@tauri-apps/plugin-geolocation');
+    // About a kilometre is enough. Only a phone that can't tell without the exact position (before Android 12) is asked for it.
     let perm = await geo.checkPermissions();
-    if (perm.location !== 'granted' && perm.coarseLocation !== 'granted') perm = await geo.requestPermissions(['location', 'coarseLocation']);
+    if (perm.location !== 'granted' && perm.coarseLocation !== 'granted') perm = await geo.requestPermissions(['coarseLocation']);
     if (perm.location !== 'granted' && perm.coarseLocation !== 'granted') throw new Error('denied');
-    const pos = await geo.getCurrentPosition({ enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
-    return { lat: pos.coords.latitude, lon: pos.coords.longitude };
+    const ask = async (): Promise<{ lat: number; lon: number }> => {
+      const pos = await geo.getCurrentPosition({ enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+      return { lat: pos.coords.latitude, lon: pos.coords.longitude };
+    };
+    try { return await ask(); } catch (e) {
+      if (perm.location === 'granted' || /Android (1[2-9]|[2-9]\d)/.test(navigator.userAgent)) throw e;
+      if ((await geo.requestPermissions(['location', 'coarseLocation'])).location !== 'granted') throw e;
+      return ask();
+    }
   }
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) return reject(new Error('unsupported'));
