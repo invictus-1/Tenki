@@ -674,7 +674,7 @@ fn launch_app(app: AppHandle, dir: String) {
     let Ok(dir) = check_dir(&dir) else { return }; // as the installation read it: Explorer copies a path with quotes
     if !registered(&dir) || !direct(&dir.join(APP_EXE)) { return; }
     let _ = quietly(|| app_command(&dir.join(APP_EXE)).spawn());
-    app.exit(0);
+    leave(&app);
 }
 
 #[tauri::command]
@@ -760,12 +760,21 @@ fn do_uninstall(app: Option<&AppHandle>, dir: &Path, remove_data: bool) -> anyho
     Ok(left)
 }
 
+/// Ends the setup by closing its window. Ended with the window still there, its browser holds on to its folder in
+/// %TEMP%, and nothing of it could be taken away.
+fn leave(app: &AppHandle) {
+    let windows = app.webview_windows();
+    if windows.values().filter(|w| w.destroy().is_ok()).count() == 0 {
+        app.exit(0);
+    }
+}
+
 #[tauri::command]
 fn quit(app: AppHandle, launch: tauri::State<Launch>) {
     if launch.failed {
         back_to_tray(&home_dir()); // Tenki closed itself for the update
     }
-    app.exit(0);
+    leave(&app);
 }
 
 // ---- start -------------------------------------------------------------------------------
