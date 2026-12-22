@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 invictus-1. Additional terms under section 7: see ADDITIONAL-TERMS.md
 
-// Works on made-up folders in a new folder of its own, never on the real temp folder's tenki-old-* folders.
+// Works on made-up folders in a new folder of its own, never on a real build.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -27,6 +27,14 @@ test('the old build goes, and leaves nothing in the temp folder', () => {
   fresh(dist, t);
   assert.equal(existsSync(dist), false);
   assert.deepEqual(readdirSync(t), []);
+});
+
+test('without another place it stays on its own drive, beside the build', () => {
+  const t = join(scratch(), '天気'), dist = build(join(t, 'dist'), false);
+  build(join(t, 'tenki-old-1796682882305'));
+  writeFileSync(join(t, 'mine.txt'), 'x');
+  fresh(dist);
+  assert.deepEqual(readdirSync(t), ['mine.txt']);
 });
 
 test('folders it did not make stay', () => {

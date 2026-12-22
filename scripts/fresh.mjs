@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 invictus-1. Additional terms under section 7: see ADDITIONAL-TERMS.md
 
-// node scripts/fresh.mjs dist   moves an old build folder to the temp folder before a new build, and deletes it there.
+// node scripts/fresh.mjs dist   moves an old build folder aside, right beside itself, before a new build, and deletes it.
+// Not to the temp folder: that can be on another drive, where Windows can't move a folder to.
 // Vite's own emptying misses folders whose path holds Japanese letters (seen with Node 24), and everything
 // left in dist is packed into the app.
 import { existsSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const MARK = '.tenki-old'; // only folders holding this file are ever deleted
 
-export function fresh(dir, temp = tmpdir()) {
+export function fresh(dir, temp = dirname(resolve(dir))) {
   if (existsSync(dir)) {
     const old = join(temp, `tenki-old-${Date.now()}`);
     renameSync(dir, old);
