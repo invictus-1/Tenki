@@ -31,7 +31,7 @@ function light(l: Land, s: SceneState): [string, string][] {
     if (!plain) {
       const g = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
       c = mix(c, [g, g, g * 1.04], dull * 0.32).map((v) => v * (1 - 0.1 * dull - 0.22 * s.storm)) as RGB;
-      if (s.snow > 0.05 && WHITENS.test(name)) c = mix(c, tone(SNOW, s.sun), s.snow * (/wood|dark|tree/.test(name) ? 0.28 : 0.62));
+      if (s.snow > 0.05 && WHITENS.test(name)) c = mix(c, tone(SNOW, s.sun), s.snow * (/wood|dark|tree/.test(name) ? 0.28 : name === 'roof' ? 0.4 : 0.62));
     }
     return [`--l-${name}`, css(c)];
   });
