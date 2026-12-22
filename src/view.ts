@@ -39,12 +39,17 @@ function light(l: Land, s: SceneState): [string, string][] {
   return out;
 }
 
-/** A small still picture of a place, for the theme list. */
+/** A small still picture of a place, for the theme list. It never changes, and Settings asks for all of them at every click. */
+const thumbs = new Map<string, string>();
 export function thumb(id: string): string {
+  const made = thumbs.get(id);
+  if (made) return made;
   const l = LANDS[id], s: SceneState = { sun: l.show, across: 0.5, cover: 0.2, rain: 0, snow: 0, fog: 0, storm: 0 };
   const x = Math.min(520, Math.max(0, l.focus - 560)), vars = light(l, s).map(([k, v]) => `${k}:${v}`).join(';');
   const sun = l.look === 3 ? '<circle cx="1080" cy="390" r="170" fill="#ff5aa0"/><path d="M900,430h360M900,400h360M900,372h360" stroke="#3a1260" stroke-width="9"/>' : l.look === 4 ? '<circle cx="1440" cy="130" r="46" fill="#c8402c"/>' : '';
-  return `<svg class="thumb" viewBox="${x} 60 1080 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true" style="background:linear-gradient(${css(tone(l.zenith, l.show))},${css(tone(l.horizon, l.show))} 68%);${vars}"><path d="M0,${HORIZON}H1600V900H0Z" fill="${css(mix(tone(l.deep, l.show), tone(l.horizon, l.show), l.sea ? 0.35 : 0))}"/>${sun}${drawLand(id).join('')}</svg>`;
+  const svg = `<svg class="thumb" viewBox="${x} 60 1080 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true" style="background:linear-gradient(${css(tone(l.zenith, l.show))},${css(tone(l.horizon, l.show))} 68%);${vars}"><path d="M0,${HORIZON}H1600V900H0Z" fill="${css(mix(tone(l.deep, l.show), tone(l.horizon, l.show), l.sea ? 0.35 : 0))}"/>${sun}${drawLand(id).join('')}</svg>`;
+  thumbs.set(id, svg);
+  return svg;
 }
 
 export function createView(root: HTMLElement) {

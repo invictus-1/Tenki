@@ -14,7 +14,7 @@ const bits = (n: number): Bit[] => Array.from({ length: n }, () => ({ x: Math.ra
 export function createFall(canvas: HTMLCanvasElement) {
   const g = canvas.getContext('2d')!;
   const drops = bits(420), flakes = bits(340);
-  let air = bits(0), land: Land, W = 0, H = 0, flashAt = 0, bolt: [number, number][] = [], meteorAt = 0, meteor = [0, 0, 0, 0];
+  let air = bits(0), land: Land, W = 0, H = 0, flashAt = 0, bolt: [number, number][] = [], painted = false, meteorAt = 0, meteor = [0, 0, 0, 0];
 
   return {
     theme(l: Land): void { land = l; air = bits(l.air?.n ?? 0); },
@@ -23,12 +23,13 @@ export function createFall(canvas: HTMLCanvasElement) {
       W = w; H = h;
       const pixel = land.look === 1, k = pixel ? 1 / Math.max(3, Math.round(h / 260)) : Math.min(0.8, Math.sqrt(700000 / Math.max(1, w * h)));
       const cw = Math.round(w * k), ch = Math.round(h * k), sec = t / 1000;
-      if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+      if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; painted = false; }
       g.setTransform(k, 0, 0, k, 0, 0); // everything below is in CSS pixels
-      g.clearRect(0, 0, W, H);
+      if (painted) { g.clearRect(0, 0, W, H); painted = false; } // clearing an empty layer would blur every card over it again
       const ink = land.look === 4, size = Math.min(1.3, Math.max(0.8, H / 800)), amount = Math.min(1, (W * H) / 900000);
 
       if (s.rain > 0.02) {
+        painted = true;
         const heavy = s.rain > 0.5, n = drops.length * amount * Math.min(1, s.rain * 0.9 + 0.1);
         g.strokeStyle = land.look === 2 ? 'rgba(120,255,160,.5)' : ink ? 'rgba(60,62,70,.5)' : light > 0.6 ? 'rgba(225,238,255,.62)' : 'rgba(170,198,235,.45)';
         g.lineWidth = Math.max(1.25 * size, 1 / k); g.lineCap = 'butt'; g.beginPath();
@@ -41,6 +42,7 @@ export function createFall(canvas: HTMLCanvasElement) {
         g.stroke();
       }
       if (s.snow > 0.02) {
+        painted = true;
         g.fillStyle = ink ? 'rgba(120,126,138,.6)' : land.look === 2 ? 'rgba(190,255,205,.8)' : 'rgba(255,255,255,.86)'; g.beginPath();
         for (let i = 0; i < flakes.length * amount * s.snow; i++) {
           const f = flakes[i], r = (0.8 + 2.4 * f.z * f.z) * size;
@@ -54,6 +56,7 @@ export function createFall(canvas: HTMLCanvasElement) {
       // The place's own air
       const a = land.air, day = light > 0.45;
       const share = !a || (a.when === 'night' && day) || (a.when === 'day' && !day) || s.rain > 0.5 ? 0 : a.n * (W < 700 ? 0.5 : 1);
+      if (share > 0) painted = true;
       for (let i = 0; i < share; i++) {
         const b = air[i], tone = a!.tones[i % a!.tones.length], z = b.z * size;
         g.fillStyle = tone;
@@ -87,6 +90,7 @@ export function createFall(canvas: HTMLCanvasElement) {
         const f = (t - meteorAt) / 700;
         if (f > 1) meteorAt = 0;
         else if (f > 0) {
+          painted = true;
           if (!meteor[2]) meteor = [rand(0.35, 0.75) * W, rand(0.03, 0.2) * H, rand(0.2, 0.34) * W, rand(0.08, 0.18) * H];
           const [mx, my, dx, dy] = meteor, hx = mx + dx * f, hy = my + dy * f, line = g.createLinearGradient(hx, hy, hx - dx * 0.3, hy - dy * 0.3);
           line.addColorStop(0, `rgba(255,255,255,${0.9 * (1 - f)})`); line.addColorStop(1, 'rgba(255,255,255,0)');
@@ -103,6 +107,7 @@ export function createFall(canvas: HTMLCanvasElement) {
         let x = rand(0.4, 0.95) * W, y = 0; bolt = [[x, y]];
         while (y < H * 0.48) { x += rand(-0.035, 0.035) * W; y += rand(0.03, 0.08) * H; bolt.push([x, y]); }
       }
+      painted = true;
       const a2 = since < 90 ? 1 : since < 170 ? 0.15 : 0.7;
       for (const [lw, o] of [[9, 0.18], [2.4, 1]]) { g.strokeStyle = ink ? `rgba(30,28,26,${a2 * o})` : `rgba(226,222,255,${a2 * o})`; g.lineWidth = lw * size; g.lineJoin = 'round'; g.beginPath(); bolt.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); }
       return a2;

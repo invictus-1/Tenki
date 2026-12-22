@@ -68,7 +68,7 @@ export const ambient = {
   get resting(): boolean { return idle || document.hidden; },
   /** Watch the window: on Windows, rest after a while out of focus. Call once at start. */
   start(desktop: boolean): void {
-    document.addEventListener('visibilitychange', () => { if (document.hidden) freeze(); else { clearInterval(freezeTimer); last = 0; schedule(); } });
+    document.addEventListener('visibilitychange', () => { if (document.hidden || idle) freeze(); else { clearInterval(freezeTimer); last = 0; schedule(); } }); // back without the focus: still at rest
     if (desktop) {
       const wake = (): void => { clearTimeout(idleTimer); setIdle(false); if (!document.hasFocus()) idleTimer = window.setTimeout(() => setIdle(true), IDLE_MS); };
       addEventListener('blur', () => { clearTimeout(idleTimer); idleTimer = window.setTimeout(() => setIdle(true), IDLE_MS); });
