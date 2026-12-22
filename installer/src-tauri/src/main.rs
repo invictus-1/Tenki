@@ -31,6 +31,9 @@ const APP_EXE: &str = "tenki.exe";
 /// inherit it: it would keep that session's settings and places there, and lose them at its next start.
 static OWN_WEBVIEW_FOLDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Tenki was opened by hand while an update without a window swapped its file, and had to close again.
+static OPENED_MEANWHILE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Tenki itself, to start from the setup, with Tenki's own browser folder.
 fn app_command(exe: &Path) -> std::process::Command {
     let mut cmd = std::process::Command::new(exe);
@@ -78,6 +81,8 @@ struct Info {
     desktop: bool,
     size_mb: f64,
     has_data: bool,
+    /// Tenki's own "Update now" just failed; nothing changed.
+    failed: bool,
 }
 
 #[derive(Deserialize)]
@@ -100,6 +105,7 @@ struct Launch {
     mode: &'static str,
     theme: String,
     dir: PathBuf,
+    failed: bool,
 }
 
 /// Progress for the interface: `key` names the step (the interface translates it), `detail` is a path or size.
@@ -488,6 +494,15 @@ fn info(launch: tauri::State<Launch>) -> Info {
         dir: dir.to_string_lossy().into_owned(),
         has_data: data_dir().is_some_and(|d| d.is_dir()),
         size_mb: APP_SIZE.parse::<f64>().unwrap_or(0.0) / 1e6,
+        failed: launch.failed,
+    }
+}
+
+/// Starts the Tenki in `dir` without its window, unless it runs already.
+fn back_to_tray(dir: &Path) {
+    let exe = dir.join(APP_EXE);
+    if direct(&exe) && exe.is_file() && running(&exe).is_empty() {
+        let _ = quietly(|| app_command(&exe).arg("--tray").spawn());
     }
 }
 
@@ -499,17 +514,14 @@ fn silent(open: bool) -> i32 {
     let opts = Options { dir: dir.to_string_lossy().into_owned(), autostart: has_autostart(), desktop: has_desktop_icon(), theme: String::new(), lang: String::new() };
     write_log(if open { "update from Tenki" } else { "silent install" }, None);
     let result = do_install(None, &opts);
-    if open {
-        if result.is_ok() {
+    if open || OPENED_MEANWHILE.load(std::sync::atomic::Ordering::Relaxed) {
+        if result.is_ok() || !open {
             let _ = quietly(|| app_command(&dir.join(APP_EXE)).spawn());
         }
     } else if was_open {
         // The files are swapped in whole, so after a failure the old Tenki is still there: bring it back to the
         // tray rather than leave it gone until the next sign-in, but only from a folder without links.
-        let exe = dir.join(APP_EXE);
-        if result.is_ok() || (direct(&exe) && exe.is_file()) {
-            let _ = quietly(|| app_command(&exe).arg("--tray").spawn());
-        }
+        back_to_tray(&dir);
     }
     match result {
         Ok(()) => 0,
@@ -543,7 +555,14 @@ fn do_install(app: Option<&AppHandle>, o: &Options) -> anyhow::Result<()> {
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let exe = dir.join(APP_EXE);
     let bytes = miniz_oxide::inflate::decompress_to_vec(PAYLOAD).map_err(|e| anyhow::anyhow!("the installer is damaged: {e:?}"))?;
-    put_file(&exe, bytes.as_slice()).with_context(|| format!("replacing {} (is Tenki still running?)", exe.display()))?;
+    let mut put = put_file(&exe, bytes.as_slice());
+    // Someone can open Tenki in the moment between closing it and swapping the file.
+    if put.is_err() && !running(&exe).is_empty() {
+        OPENED_MEANWHILE.store(true, std::sync::atomic::Ordering::Relaxed);
+        stop_app(app, &dir, 0.3);
+        put = put_file(&exe, bytes.as_slice());
+    }
+    put.with_context(|| format!("replacing {} (is Tenki still running?)", exe.display()))?;
     emit(app, 0.45, "written", APP_EXE);
 
     let me = std::env::current_exe()?;
@@ -625,7 +644,7 @@ fn patiently(mut f: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> 
 
 #[tauri::command]
 fn launch_app(app: AppHandle, dir: String) {
-    let dir = PathBuf::from(dir);
+    let Ok(dir) = check_dir(&dir) else { return }; // as the installation read it: Explorer copies a path with quotes
     if !registered(&dir) || !direct(&dir.join(APP_EXE)) { return; }
     let _ = quietly(|| app_command(&dir.join(APP_EXE)).spawn());
     app.exit(0);
@@ -666,14 +685,21 @@ fn do_uninstall(app: Option<&AppHandle>, dir: &Path, remove_data: bool) -> anyho
     if !test_mode() {
         reg::delete_value(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", RUN_VALUE);
     }
+    // Only the two files Setup put there; anything else in the folder is left alone. Where Windows doesn't let programs
+    // start from Temp, this is the uninstaller in the folder itself, and it can't delete the file it runs from.
+    let me = std::env::current_exe().ok();
+    for name in [APP_EXE, UNINSTALL_EXE] {
+        let file = dir.join(name);
+        if me.as_deref().is_some_and(|me| same_dir(me, &file)) {
+            left.push("leftUninstaller");
+            continue;
+        }
+        patiently(|| if file.exists() { std::fs::remove_file(&file) } else { Ok(()) }).with_context(|| format!("removing {}", file.display()))?;
+    }
+    // After the files: while one of them can't be deleted, Tenki stays in Windows' list and can be removed again.
     reg::delete_tree(uninstall_key());
     reg::delete_tree(app_key());
     emit(app, 0.5, "unregistered", "");
-    // Only the two files Setup put there; anything else in the folder is left alone.
-    for name in [APP_EXE, UNINSTALL_EXE] {
-        let file = dir.join(name);
-        patiently(|| if file.exists() { std::fs::remove_file(&file) } else { Ok(()) }).with_context(|| format!("removing {}", file.display()))?;
-    }
     let _ = std::fs::remove_dir(dir);
     emit(app, 0.7, "removed", dir.display().to_string());
     if remove_data {
@@ -708,7 +734,10 @@ fn do_uninstall(app: Option<&AppHandle>, dir: &Path, remove_data: bool) -> anyho
 }
 
 #[tauri::command]
-fn quit(app: AppHandle) {
+fn quit(app: AppHandle, launch: tauri::State<Launch>) {
+    if launch.failed {
+        back_to_tray(&home_dir()); // Tenki closed itself for the update
+    }
     app.exit(0);
 }
 
@@ -732,6 +761,32 @@ fn relaunch_from_temp(dir: &Path) -> bool {
     let mut args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--uninstall").collect();
     args.extend(["--uninstall".into(), "--from-temp".into(), "--dir".into(), dir.to_string_lossy().into_owned()]);
     quietly(|| std::process::Command::new(&temp).args(args).spawn()).is_ok()
+}
+
+/// A new folder in `temp` for the browser of the setup's own window. Takes away what earlier setups left there: from
+/// 0.4.0 to 0.7.1 a Tenki opened from its setup kept the places of its first run in it.
+fn browser_folder(temp: &Path) -> PathBuf {
+    const NAME: &str = "tenki-setup-webview";
+    for old in std::fs::read_dir(temp).into_iter().flatten().flatten() {
+        let name = old.file_name().to_string_lossy().into_owned();
+        // One that isn't an hour old can belong to a setup that is open right now.
+        let done = || old.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > Duration::from_secs(3600)));
+        if name == NAME || (name.strip_prefix(NAME).and_then(|n| n.strip_prefix('-')).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit() || b == b'-')) && done()) {
+            let _ = forget_folder(&old.path());
+        }
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    temp.join(format!("{NAME}-{}-{stamp}", std::process::id()))
+}
+
+/// Deletes a folder of the setup's own with everything in it. One that is a link loses only the link.
+fn forget_folder(dir: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(m) if m.is_symlink() => std::fs::remove_dir(dir),
+        Ok(_) => std::fs::remove_dir_all(dir),
+    }
 }
 
 /// A running exe can't be deleted, but it can take a name that says it is left over.
@@ -776,20 +831,21 @@ fn main() {
     if quiet {
         std::process::exit(silent(false));
     }
-    if update && silent(true) == 0 {
+    let failed = update && silent(true) != 0;
+    if update && !failed {
         std::process::exit(0);
     }
     let theme = arg_after("--theme").filter(|t| THEMES.contains(&t.as_str())).unwrap_or_else(|| "torii".into());
 
     // Keep the setup window's browser profile out of the app's folders.
     if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
-        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", std::env::temp_dir().join("tenki-setup-webview"));
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", browser_folder(&std::env::temp_dir()));
         OWN_WEBVIEW_FOLDER.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(Launch { mode: if uninstalling { "uninstall" } else { "install" }, theme, dir })
+        .manage(Launch { mode: if uninstalling { "uninstall" } else { "install" }, theme, dir, failed })
         .invoke_handler(tauri::generate_handler![info, install, launch_app, uninstall, quit])
         .setup(|app| {
             app.webview_windows().values().for_each(alt::opens_no_menu);
@@ -801,6 +857,12 @@ fn main() {
             if let tauri::RunEvent::Exit = event {
                 if uninstalling && from_temp {
                     step_aside();
+                }
+                // Its browser needs a moment to let go. What stays is taken away by the next setup.
+                if OWN_WEBVIEW_FOLDER.load(std::sync::atomic::Ordering::Relaxed) {
+                    if let Some(own) = std::env::var_os("WEBVIEW2_USER_DATA_FOLDER") {
+                        let _ = patiently(|| forget_folder(Path::new(&own)));
+                    }
                 }
             }
         });
@@ -822,6 +884,52 @@ mod tests {
 
     use super::*;
     use std::fs;
+
+    #[test]
+    fn the_setups_browser_folder_leaves_nothing_behind() {
+        let temp = std::env::temp_dir().join(format!("tenki-browser-{}", std::process::id()));
+        let other = temp.join("theirs");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("keep.txt"), "x").unwrap();
+        let old = temp.join("tenki-setup-webview");
+        fs::create_dir_all(old.join("Default")).unwrap();
+        fs::write(old.join("Default/places"), "x").unwrap();
+        let open_now = temp.join("tenki-setup-webview-12-34");
+        fs::create_dir_all(&open_now).unwrap();
+        fs::create_dir_all(temp.join("tenki-setup-webview-mine")).unwrap();
+        let new = browser_folder(&temp);
+        assert!(!old.exists() && !new.exists() && new != open_now);
+        assert!(open_now.exists() && temp.join("tenki-setup-webview-mine").exists());
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&old).arg(&other).output().unwrap().status.success());
+        browser_folder(&temp);
+        assert!(fs::symlink_metadata(&old).is_err() && other.join("keep.txt").exists(), "only the link goes");
+        fs::remove_dir_all(&temp).unwrap();
+    }
+
+    /// While a program file can't be deleted, Tenki stays in Windows' list, and removing it works the next time.
+    #[test]
+    fn an_uninstall_that_fails_can_be_repeated() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = std::env::temp_dir().canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_owned();
+        let root = Path::new(&root).join(format!("tenki-again-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        std::env::set_var("TENKI_SETUP_TEST", "1");
+        std::env::set_var("TENKI_SETUP_TEST_DIR", &root);
+        let dir = root.join("Tenki");
+        fs::create_dir_all(&dir).unwrap();
+        for name in [APP_EXE, UNINSTALL_EXE] {
+            fs::write(dir.join(name), "sample").unwrap();
+        }
+        reg::set_str(uninstall_key(), "InstallLocation", &dir.to_string_lossy()).unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(dir.join(APP_EXE)).unwrap();
+        assert!(do_uninstall(None, &dir, false).is_err());
+        assert!(registered(&dir), "Windows' list still has it");
+        drop(held);
+        assert_eq!(do_uninstall(None, &dir, false).unwrap(), Vec::<&str>::new());
+        assert!(!registered(&dir) && !dir.exists());
+        std::env::remove_var("TENKI_SETUP_TEST");
+        let _ = fs::remove_dir_all(&root);
+    }
 
     /// A link in place of Tenki's data folder, or of the list's own, leads somewhere else.
     #[test]

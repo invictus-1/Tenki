@@ -25,7 +25,7 @@ import { version as VERSION } from '../../package.json';
 
 type Lang = 'en' | 'ja' | 'zh';
 type Screen = 'intro' | 'options' | 'working' | 'done' | 'error';
-interface Info { mode: 'install' | 'uninstall'; version: string; theme: string; dir: string; existing_version: string | null; running: boolean; autostart: boolean; desktop: boolean; size_mb: number; has_data: boolean; }
+interface Info { mode: 'install' | 'uninstall'; version: string; theme: string; dir: string; existing_version: string | null; running: boolean; autostart: boolean; desktop: boolean; size_mb: number; has_data: boolean; failed: boolean; }
 interface Step { pct: number; key: string; detail: string; }
 
 // ---------- the native side (or a stand-in when the page is opened in a browser for design work) ----------
@@ -51,7 +51,7 @@ const api = {
 let mockStep: (s: Step) => void = () => {};
 function mock(cmd: string): unknown {
   const q = new URLSearchParams(location.search);
-  if (cmd === 'info') return { mode: q.get('mode') === 'uninstall' ? 'uninstall' : 'install', version: VERSION, theme: q.get('theme') ?? 'torii', dir: 'C:\\Users\\you\\AppData\\Local\\Tenki', existing_version: null, running: false, autostart: true, desktop: false, size_mb: 4, has_data: false };
+  if (cmd === 'info') return { mode: q.get('mode') === 'uninstall' ? 'uninstall' : 'install', version: VERSION, theme: q.get('theme') ?? 'torii', dir: 'C:\\Users\\you\\AppData\\Local\\Tenki', existing_version: null, running: false, autostart: true, desktop: false, size_mb: 4, has_data: false, failed: q.has('failed') };
   if (cmd === 'install' || cmd === 'uninstall') {
     const steps: [number, string, string][] = cmd === 'install'
       ? [[0.04, 'target', 'C:\\Users\\you\\AppData\\Local\\Tenki'], [0.15, 'unpacking', '3.4 MB'], [0.45, 'written', 'tenki.exe'], [0.55, 'written', 'uninstall.exe'], [0.65, 'startmenu', ''], [0.8, 'registered', ''], [0.9, 'autostart', ''], [1, 'done', '']]
@@ -94,6 +94,8 @@ const S: Record<string, [string, string, string]> = {
   removedSub: ['Thanks for trying it.', 'ご利用ありがとうございました。', '感谢使用。'],
   leftPlaces: ["Your settings and saved places are still there. Tenki's data folder was only a link, and the folder it leads to was left alone.", '設定と保存した場所はまだ残っています。Tenki のデータフォルダーは別のフォルダーへのリンクで、リンク先はそのままにしました。', '设置和已保存的地点仍然存在。Tenki 的数据文件夹只是一个链接，它指向的文件夹没有改动。'],
   leftProblems: ["Tenki's list of problems couldn't be deleted. It has no places in it.", 'Tenki の問題の記録を削除できませんでした。場所は含まれていません。', '无法删除 Tenki 的问题记录。其中不含任何地点。'],
+  leftUninstaller: ['Only the uninstaller is left in the folder. You can delete that folder yourself.', 'フォルダーにはアンインストーラーだけが残っています。フォルダーはご自分で削除できます。', '文件夹中只剩下卸载程序，您可以自行删除该文件夹。'],
+  updateFailed: ["The update didn't finish. You can try it again here.", 'アップデートを完了できませんでした。ここでもう一度お試しいただけます。', '更新未能完成。您可以在此重试。'],
   failed: ['Setup could not finish', 'セットアップを完了できませんでした', '安装未能完成'],
   failedSub: ['How far it got is in %TEMP%\\tenki-setup.log.', 'どこまで進んだかは %TEMP%\\tenki-setup.log にあります。', '进行到哪一步，见 %TEMP%\\tenki-setup.log。'],
   's.target': ['Installing to {d}', 'インストール先: {d}', '安装到 {d}'],
@@ -119,7 +121,7 @@ function t(key: string, vars?: Record<string, string | number>): string {
 const esc = (s: unknown): string => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 // ---------- state ----------
-let info: Info = { mode: 'install', version: '', theme: 'abyss', dir: '', existing_version: null, running: false, autostart: true, desktop: false, size_mb: 0, has_data: false };
+let info: Info = { mode: 'install', version: '', theme: 'abyss', dir: '', existing_version: null, running: false, autostart: true, desktop: false, size_mb: 0, has_data: false, failed: false };
 let screen: Screen = 'intro';
 let theme = 'torii', pickedTheme = false, pickedLang = false; // with settings from before, only what was clicked is passed on
 const opts = { dir: '', autostart: true, desktop: false, removeData: false };
@@ -188,7 +190,7 @@ function renderStage(): void {
     const line = info.existing_version && info.existing_version !== info.version ? t('update', { a: info.existing_version, v: info.version }) : t('version', { v: info.version, s: info.size_mb.toFixed(1) });
     st.innerHTML = `<section class="pane">${hero('Tenki <span lang="ja">天気</span>', t('tagline'), true)}
       <div class="actions"><button class="tk-btn big" data-act="install">${t(installWord())}</button><button class="tk-btn tk-btn--quiet big" data-act="options">${t('options')}</button></div>
-      <p class="data-sm line">${esc(line)}</p></section>`;
+      <p class="data-sm line"${info.failed ? ' role="alert"' : ''}>${esc(info.failed ? t('updateFailed') : line)}</p></section>`;
   } else if (screen === 'intro') {
     st.innerHTML = `<section class="pane">${hero(t('removeTitle'), esc(t('removeFrom', { d: info.dir })))}
       <div class="tk-card opts">${toggle('removeData', t('removeData'), t('removeDataSub'))}</div>

@@ -536,6 +536,8 @@ pub fn run() {
         .setup(|app| {
             // First, so whatever fails from here on is noted.
             trouble::start(app);
+            #[cfg(windows)]
+            std::thread::spawn(|| update::sweep(&std::env::temp_dir()));
             Ok(tray::setup(app)?)
         })
         // Closing the window hides it; Tenki keeps running as the tray widget. Quit is in the tray menu.
@@ -550,6 +552,9 @@ pub fn run() {
                     let _ = window.hide();
                     web_visible(&w, false);
                 }
+                // Windows ends an open Tenki at a shutdown without asking, so its place is kept each time it's left.
+                #[cfg(windows)]
+                tauri::WindowEvent::Focused(false) => { let _ = placement::save(&w); }
                 // Minimised counts as hidden; coming back from the taskbar shows it again.
                 tauri::WindowEvent::Resized(_) => {
                     if let (Ok(min), Ok(shown)) = (window.is_minimized(), window.is_visible()) {

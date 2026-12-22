@@ -264,6 +264,63 @@ fn stage(parent: &Path, name: &str, data: &[u8]) -> std::io::Result<(PathBuf, Fi
     Ok((exe, folder, held))
 }
 
+/// Takes away the setups that earlier updates left in `temp`: they were still running when Tenki closed. Only folders
+/// named and filled exactly as `stage` does it, and older than an hour.
+pub fn sweep(temp: &Path) {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    for old in fs::read_dir(temp).into_iter().flatten().flatten() {
+        let name = old.file_name().to_string_lossy().into_owned();
+        let ours = name.strip_prefix("tenki-update-").and_then(|n| n.split_once('-')).is_some_and(|(pid, stamp)| digits(pid) && digits(stamp));
+        let real = |m: &fs::Metadata| m.file_attributes() & 0x400 == 0;
+        let aged = |m: &fs::Metadata| m.modified().is_ok_and(|t| t.elapsed().is_ok_and(|age| age > Duration::from_secs(3600)));
+        if !ours || !fs::symlink_metadata(old.path()).is_ok_and(|m| m.is_dir() && real(&m) && aged(&m)) {
+            continue;
+        }
+        let inside: Vec<_> = fs::read_dir(old.path()).into_iter().flatten().flatten().collect();
+        let setup = |f: &fs::DirEntry| {
+            let name = f.file_name().to_string_lossy().into_owned();
+            let version = name.strip_prefix("Tenki-Setup-").and_then(|v| v.strip_suffix(".exe")).and_then(release_number);
+            version.is_some() && fs::symlink_metadata(f.path()).is_ok_and(|m| m.is_file() && real(&m))
+        };
+        if inside.len() > 1 || !inside.iter().all(setup) {
+            continue;
+        }
+        for f in inside {
+            let _ = fs::remove_file(f.path());
+        }
+        let _ = fs::remove_dir(old.path());
+    }
+}
+
+#[test]
+fn only_old_setups_of_our_own_are_swept() {
+    let temp = std::env::temp_dir().join(format!("tenki-sweep-{}", std::process::id()));
+    let old = std::time::SystemTime::now() - Duration::from_secs(7200);
+    let make = |name: &str, files: &[&str], aged: bool| {
+        let dir = temp.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        for f in files {
+            fs::write(dir.join(f), "sample").unwrap();
+        }
+        if aged {
+            OpenOptions::new().write(true).custom_flags(0x02000000).open(&dir).unwrap().set_modified(old).unwrap();
+        }
+        dir
+    };
+    let goes = [make("tenki-update-12-345", &["Tenki-Setup-0.8.1.exe"], true), make("tenki-update-12-346", &[], true)];
+    let stays = [
+        make("tenki-update-12-347", &["Tenki-Setup-0.8.1.exe"], false),
+        make("tenki-update-12-348", &["Tenki-Setup-0.8.1.exe", "mine.txt"], true),
+        make("tenki-update-12-349", &["mine.txt"], true),
+        make("tenki-update-notes", &["Tenki-Setup-0.8.1.exe"], true),
+    ];
+    sweep(&temp);
+    assert!(goes.iter().all(|d| !d.exists()));
+    assert!(stays.iter().all(|d| d.exists()));
+    assert!(stays[1].join("mine.txt").exists() && stays[1].join("Tenki-Setup-0.8.1.exe").exists());
+    let _ = fs::remove_dir_all(&temp);
+}
+
 #[test]
 fn staged_bytes_stay_locked_and_distinct() {
     let root = std::env::temp_dir();
