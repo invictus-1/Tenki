@@ -570,8 +570,9 @@ pub fn run() {
         });
 
     builder.build(tauri::generate_context!()).expect("error while running Tenki").run(|_app, event| {
+        // At a shutdown Windows tells the window library, which ends the process right after `Exit`, without `ExitRequested`.
         #[cfg(windows)]
-        if let tauri::RunEvent::ExitRequested { .. } = &event {
+        if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = &event {
             use tauri::Manager;
             if let Some(w) = _app.get_webview_window("main") {
                 let _ = placement::save(&w);
