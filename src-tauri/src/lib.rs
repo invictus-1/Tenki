@@ -96,10 +96,46 @@ mod placement {
         Some(root.join("tenki-window-v1.txt"))
     }
 
+    /// The kept place couldn't be read when the window opened, so where it is now isn't where the person had it.
+    static UNREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// What the file says, nothing without one. `None` if it is there and can't be read, also not a moment later.
+    fn read(file: &std::path::Path) -> Option<String> {
+        for wait in [0, 50, 100, 200] {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            match std::fs::read(file) {
+                Ok(bytes) => return Some(String::from_utf8_lossy(&bytes).into_owned()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(String::new()),
+                Err(_) => {}
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn a_held_place_is_not_taken_for_none() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let file = std::env::temp_dir().join(format!("tenki-place-{}.txt", std::process::id()));
+        assert_eq!(read(&file).as_deref(), Some(""));
+        std::fs::write(&file, "1 2 900 600 0").unwrap();
+        let held = std::fs::File::options().read(true).share_mode(0).open(&file).unwrap();
+        assert_eq!(read(&file), None);
+        let wait = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            drop(held);
+        });
+        assert_eq!(read(&file).as_deref(), Some("1 2 900 600 0"));
+        wait.join().unwrap();
+        // Damaged is not held: the next place replaces it.
+        std::fs::write(&file, [0xff, 0, 0xfe]).unwrap();
+        assert!(read(&file).is_some_and(|t| Placement::parse(&t).is_none()));
+        std::fs::remove_file(&file).unwrap();
+    }
+
     pub(super) fn save(w: &tauri::WebviewWindow) -> Option<()> {
         use std::io::Write;
         use tauri::Manager;
-        if !w.is_visible().ok()? { return None; }
+        if UNREAD.load(std::sync::atomic::Ordering::Relaxed) || !w.is_visible().ok()? { return None; }
         let file = path(w.app_handle())?;
         let (p, minimized) = normal_bounds(w.hwnd().ok()?.0)?;
         if p.w == 0 || p.h == 0 { return None; }
@@ -120,7 +156,9 @@ mod placement {
     pub(super) fn restore(w: &tauri::WebviewWindow) -> Option<()> {
         use tauri::Manager;
         use windows::Win32::{Foundation::{HWND, RECT}, UI::WindowsAndMessaging::*};
-        let saved = std::fs::read_to_string(path(w.app_handle())?).unwrap_or_default();
+        let saved = read(&path(w.app_handle())?);
+        UNREAD.store(saved.is_none(), std::sync::atomic::Ordering::Relaxed);
+        let saved = saved.unwrap_or_default();
         let mut lines = saved.lines();
         let old = lines.next().and_then(Placement::parse);
         let _minimized = lines.next();
