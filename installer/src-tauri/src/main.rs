@@ -15,6 +15,8 @@
 
 mod alt;
 mod webview2;
+#[path = "../../../src-tauri/src/words.rs"]
+mod words;
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -48,7 +50,7 @@ const DATA_DIR: &str = "app.tenki.weather"; // the app's WebView data: settings,
 const THEMES: [&str; 14] = [
     "abyss", "torii", "fuji", "cyberpunk", "synthwave", "aurora", "yukiguni", "ember", "pixel", "phosphor", "daybreak", "sakura", "momiji", "sumi",
 ];
-const LANGS: [&str; 3] = ["en", "ja", "zh"];
+const LANGS: [&str; 7] = ["en", "de", "es", "ru", "zh", "ja", "ko"];
 
 /// TENKI_SETUP_TEST=1 sends every registry write under HKCU\Software\TenkiSetupTest, and every shortcut,
 /// the default install folder and the app-data folder into TENKI_SETUP_TEST_DIR, so the full flow can be
@@ -144,6 +146,43 @@ fn write_log(step: &'static str, number: Option<i32>) {
 /// Windows' own number for what went wrong, without its text.
 fn error_number(e: &anyhow::Error) -> Option<i32> {
     e.chain().find_map(|c| c.downcast_ref::<std::io::Error>().and_then(|e| e.raw_os_error()).or_else(|| c.downcast_ref::<windows::core::Error>().map(|e| e.code().0)))
+}
+
+/// Why it stopped, as a word the window has a sentence for in every language (`e.` in src/setup-words.ts), with the
+/// folder or file it is about.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct Said {
+    key: &'static str,
+    detail: String,
+    example: String,
+}
+impl std::fmt::Display for Said {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}", self.key, self.detail)
+    }
+}
+impl std::error::Error for Said {}
+fn said(key: &'static str, detail: impl std::fmt::Display) -> Said {
+    Said { key, detail: detail.to_string(), example: String::new() }
+}
+
+/// What the window gets when it stopped: `why` is what Windows itself says, in its own language.
+#[derive(Debug, Serialize)]
+struct Trouble {
+    said: Vec<Said>,
+    why: String,
+}
+impl From<anyhow::Error> for Trouble {
+    fn from(e: anyhow::Error) -> Self {
+        let mut words: Vec<Said> = e.downcast_ref::<Said>().cloned().into_iter().collect();
+        let root = e.root_cause();
+        match root.downcast_ref::<Said>() {
+            Some(last) if words.contains(last) => {}
+            Some(last) => words.push(last.clone()),
+            None => return Self { said: words, why: root.to_string() },
+        }
+        Self { said: words, why: String::new() }
+    }
 }
 
 // ---- careful with links and damaged programs ------------------------------------------
@@ -264,7 +303,7 @@ fn check_dir(dir: &str) -> anyhow::Result<PathBuf> {
     let p = PathBuf::from(d);
     let bad = d.chars().skip(2).any(|c| matches!(c, '<' | '>' | '"' | '|' | '?' | '*' | ':')) || d.starts_with("::");
     if d.is_empty() || p.file_name().is_none() || !direct(&p) || bad {
-        anyhow::bail!("Tenki can't be installed in \"{d}\". Pick a normal folder on a drive, for example {}.", default_dir().display());
+        return Err(Said { example: default_dir().display().to_string(), ..said("folder", d) }.into());
     }
     Ok(p)
 }
@@ -287,8 +326,8 @@ fn folders_differing_only_in_case_are_the_same() {
 }
 
 fn put_file(path: &Path, mut input: impl std::io::Read) -> anyhow::Result<()> {
-    if !direct(path) { anyhow::bail!("Choose a folder without links."); }
-    let parent = path.parent().context("Missing install folder")?;
+    if !direct(path) { return Err(said("links", "").into()); }
+    let parent = path.parent().context(said("links", ""))?;
     let tick = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
     let tmp = parent.join(format!("tenki-{}-{tick}.new", std::process::id()));
     let mut out = std::fs::File::create_new(&tmp)?;
@@ -560,16 +599,16 @@ fn silent(open: bool) -> i32 {
 }
 
 #[tauri::command]
-async fn install(app: AppHandle, opts: Options) -> Result<(), String> {
+async fn install(app: AppHandle, opts: Options) -> Result<(), Trouble> {
     tauri::async_runtime::spawn_blocking(move || {
         write_log("install", None);
         do_install(Some(&app), &opts).map_err(|e| {
             write_log("FAILED", error_number(&e));
-            format!("{e:#}")
+            e.into()
         })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| Trouble { said: vec![], why: e.to_string() })?
 }
 
 fn do_install(app: Option<&AppHandle>, o: &Options) -> anyhow::Result<()> {
@@ -578,10 +617,10 @@ fn do_install(app: Option<&AppHandle>, o: &Options) -> anyhow::Result<()> {
     emit(app, 0.04, "target", dir.display().to_string());
     stop_app(app, &dir, 0.08);
 
-    emit(app, 0.15, "unpacking", format!("{:.1} MB", APP_SIZE.parse::<f64>().unwrap_or(0.0) / 1e6));
-    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    emit(app, 0.15, "unpacking", format!("{:.1}", APP_SIZE.parse::<f64>().unwrap_or(0.0) / 1e6));
+    std::fs::create_dir_all(&dir).with_context(|| said("create", dir.display()))?;
     let exe = dir.join(APP_EXE);
-    let bytes = miniz_oxide::inflate::decompress_to_vec(PAYLOAD).map_err(|e| anyhow::anyhow!("the installer is damaged: {e:?}"))?;
+    let bytes = miniz_oxide::inflate::decompress_to_vec(PAYLOAD).map_err(|_| said("damaged", ""))?;
     let mut put = put_file(&exe, bytes.as_slice());
     // Someone can open Tenki in the moment between closing it and swapping the file.
     if put.is_err() && !running(&exe).is_empty() {
@@ -589,13 +628,13 @@ fn do_install(app: Option<&AppHandle>, o: &Options) -> anyhow::Result<()> {
         stop_app(app, &dir, 0.3);
         put = put_file(&exe, bytes.as_slice());
     }
-    put.with_context(|| format!("replacing {} (is Tenki still running?)", exe.display()))?;
+    put.with_context(|| said("replace", exe.display()))?;
     emit(app, 0.45, "written", APP_EXE);
 
     let me = std::env::current_exe()?;
     let uninstaller = dir.join(UNINSTALL_EXE);
     if me != uninstaller {
-        put_file(&uninstaller, std::fs::File::open(&me)?).with_context(|| format!("writing {}", uninstaller.display()))?;
+        put_file(&uninstaller, std::fs::File::open(&me)?).with_context(|| said("write", uninstaller.display()))?;
     }
     emit(app, 0.55, "written", UNINSTALL_EXE);
 
@@ -603,41 +642,41 @@ fn do_install(app: Option<&AppHandle>, o: &Options) -> anyhow::Result<()> {
         let _ = std::fs::remove_file(old);
     }
     if let Some(programs) = programs_dir() {
-        shortcut(&programs.join("Tenki.lnk"), &exe, "Tenki weather").with_context(|| format!("adding the Start menu shortcut in {}", programs.display()))?;
+        shortcut(&programs.join("Tenki.lnk"), &exe, words::say(&words::SHORTCUT)).with_context(|| said("startmenu", programs.display()))?;
         emit(app, 0.65, "startmenu", "");
     }
     if o.desktop {
         if let Some(desktop) = desktop_dir() {
-            shortcut(&desktop.join("Tenki.lnk"), &exe, "Tenki weather").with_context(|| format!("adding the desktop shortcut in {}", desktop.display()))?;
+            shortcut(&desktop.join("Tenki.lnk"), &exe, words::say(&words::SHORTCUT)).with_context(|| said("desktop", desktop.display()))?;
             emit(app, 0.7, "desktop", "");
         }
     }
 
     let quoted = |p: &Path| format!("\"{}\"", p.display());
-    let ctx = "registering Tenki with Windows";
-    reg::set_str(uninstall_key(), "DisplayName", "Tenki").context(ctx)?;
-    reg::set_str(uninstall_key(), "DisplayVersion", VERSION).context(ctx)?;
-    reg::set_str(uninstall_key(), "Publisher", "invictus-1").context(ctx)?;
-    reg::set_str(uninstall_key(), "DisplayIcon", &exe.to_string_lossy()).context(ctx)?;
-    reg::set_str(uninstall_key(), "InstallLocation", &dir.to_string_lossy()).context(ctx)?;
-    reg::set_str(uninstall_key(), "UninstallString", &format!("{} --uninstall", quoted(&uninstaller))).context(ctx)?;
-    reg::set_u32(uninstall_key(), "EstimatedSize", (bytes.len() as u64 / 1024 + 4096) as u32).context(ctx)?;
-    reg::set_u32(uninstall_key(), "NoModify", 1).context(ctx)?;
-    reg::set_u32(uninstall_key(), "NoRepair", 1).context(ctx)?;
+    let ctx = said("register", "");
+    reg::set_str(uninstall_key(), "DisplayName", "Tenki").context(ctx.clone())?;
+    reg::set_str(uninstall_key(), "DisplayVersion", VERSION).context(ctx.clone())?;
+    reg::set_str(uninstall_key(), "Publisher", "invictus-1").context(ctx.clone())?;
+    reg::set_str(uninstall_key(), "DisplayIcon", &exe.to_string_lossy()).context(ctx.clone())?;
+    reg::set_str(uninstall_key(), "InstallLocation", &dir.to_string_lossy()).context(ctx.clone())?;
+    reg::set_str(uninstall_key(), "UninstallString", &format!("{} --uninstall", quoted(&uninstaller))).context(ctx.clone())?;
+    reg::set_u32(uninstall_key(), "EstimatedSize", (bytes.len() as u64 / 1024 + 4096) as u32).context(ctx.clone())?;
+    reg::set_u32(uninstall_key(), "NoModify", 1).context(ctx.clone())?;
+    reg::set_u32(uninstall_key(), "NoRepair", 1).context(ctx.clone())?;
     emit(app, 0.8, "registered", "");
 
-    reg::set_str(app_key(), "InstallDir", &dir.to_string_lossy()).context(ctx)?;
-    reg::set_str(app_key(), "Version", VERSION).context(ctx)?;
+    reg::set_str(app_key(), "InstallDir", &dir.to_string_lossy()).context(ctx.clone())?;
+    reg::set_str(app_key(), "Version", VERSION).context(ctx.clone())?;
     // What was picked here, for the app to take over once. Nothing picked: its own settings stay.
     for (name, picked, known) in [("InitialTheme", &o.theme, &THEMES[..]), ("InitialLang", &o.lang, &LANGS[..])] {
         if known.contains(&picked.as_str()) {
-            reg::set_str(app_key(), name, picked).context(ctx)?;
+            reg::set_str(app_key(), name, picked).context(ctx.clone())?;
         } else {
             reg::delete_value(app_key(), name);
         }
     }
     if o.autostart {
-        reg::set_str(run_key(), RUN_VALUE, &format!("{} --tray", quoted(&exe))).context(ctx)?;
+        reg::set_str(run_key(), RUN_VALUE, &format!("{} --tray", quoted(&exe))).context(ctx.clone())?;
         emit(app, 0.9, "autostart", "");
     } else {
         reg::delete_value(run_key(), RUN_VALUE);
@@ -678,27 +717,27 @@ fn launch_app(app: AppHandle, dir: String) {
 }
 
 #[tauri::command]
-async fn uninstall(app: AppHandle, remove_data: bool) -> Result<Vec<&'static str>, String> {
+async fn uninstall(app: AppHandle, remove_data: bool) -> Result<Vec<&'static str>, Trouble> {
     let dir = app.state::<Launch>().dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         write_log(if remove_data { "uninstall, also the settings" } else { "uninstall" }, None);
         do_uninstall(Some(&app), &dir, remove_data).map_err(|e| {
             write_log("FAILED", error_number(&e));
-            format!("{e:#}")
+            e.into()
         })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| Trouble { said: vec![], why: e.to_string() })?
 }
 
 /// Gives back what had to stay, as words the window knows.
 fn do_uninstall(app: Option<&AppHandle>, dir: &Path, remove_data: bool) -> anyhow::Result<Vec<&'static str>> {
     let (admin, data, mut left) = (admin(), data_dir(), vec![]);
     if !removal_root(dir) || data.as_ref().is_none_or(|d| !removal_root(&d.join("Problems"))) {
-        anyhow::bail!("The program or data folder is linked or unreadable. Nothing was removed.");
+        return Err(said("linked", "").into());
     }
     if !registered(dir) || !direct(&dir.join(APP_EXE)) || !direct(&dir.join(UNINSTALL_EXE)) {
-        anyhow::bail!("Tenki cannot confirm its installation folder. Check the folder before trying again.");
+        return Err(said("confirm", "").into());
     }
     stop_app(app, dir, 0.1);
     // The list of problems is no setting worth keeping, and nothing would empty it any more.
@@ -721,7 +760,7 @@ fn do_uninstall(app: Option<&AppHandle>, dir: &Path, remove_data: bool) -> anyho
             left.push("leftUninstaller");
             continue;
         }
-        patiently(|| if file.exists() { std::fs::remove_file(&file) } else { Ok(()) }).with_context(|| format!("removing {}", file.display()))?;
+        patiently(|| if file.exists() { std::fs::remove_file(&file) } else { Ok(()) }).with_context(|| said("remove", file.display()))?;
     }
     // After the files: while one of them can't be deleted, Tenki stays in Windows' list and can be removed again.
     reg::delete_tree(uninstall_key());
@@ -747,7 +786,7 @@ fn do_uninstall(app: Option<&AppHandle>, dir: &Path, remove_data: bool) -> anyho
             patiently(|| {
                 if !direct(&data) { return Err(std::io::ErrorKind::PermissionDenied.into()); }
                 if data.try_exists()? { std::fs::remove_dir_all(&data) } else { Ok(()) }
-            }).with_context(|| format!("deleting {}", data.display()))?;
+            }).with_context(|| said("remove", data.display()))?;
             emit(app, 0.9, "removed", data.display().to_string());
         }
     } else {
@@ -1024,6 +1063,26 @@ mod tests {
         let started = quietly(|| std::process::Command::new(&file).spawn().map(drop));
         fs::remove_file(&file).unwrap();
         assert!(started.is_err());
+    }
+
+    /// The window says it in its own language, so it gets a word for it, and only Windows' own answer as text.
+    #[test]
+    fn what_stopped_it_reaches_the_window_as_words() {
+        use super::{said, Trouble};
+        use anyhow::Context;
+        let denied = || std::io::Error::from_raw_os_error(5);
+        let keys = |t: &Trouble| t.said.iter().map(|s| (s.key, s.detail.clone())).collect::<Vec<_>>();
+        let t = Trouble::from(Err::<(), _>(denied()).with_context(|| said("replace", r"C:\Tenki\tenki.exe")).unwrap_err());
+        assert_eq!((keys(&t), t.why), (vec![("replace", r"C:\Tenki\tenki.exe".to_string())], denied().to_string()));
+        // One reason under another: both, and nothing twice.
+        let t = Trouble::from(Err::<(), _>(anyhow::Error::new(said("links", ""))).with_context(|| said("write", "x")).unwrap_err());
+        assert_eq!((keys(&t).len(), t.said[0].key, t.said[1].key, t.why.as_str()), (2, "write", "links", ""));
+        let t = Trouble::from(super::check_dir("::nowhere").unwrap_err());
+        assert_eq!((keys(&t), t.why.as_str()), (vec![("folder", "::nowhere".to_string())], ""));
+        assert!(t.said[0].example.ends_with("Tenki"));
+        // Nothing the setup has words for: what Windows said stays.
+        let t = Trouble::from(anyhow::Error::from(denied()));
+        assert!(t.said.is_empty() && !t.why.is_empty());
     }
 
     #[test]

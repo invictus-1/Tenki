@@ -125,7 +125,7 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
 
 /* The days: side by side on a wide window, rows on a phone */
 .days { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 0 2px; padding: 6px; }
-.day { grid-row: 1; display: grid; grid-template: 'name name' auto 'icon hi' 1fr 'icon lo' 1fr 'range range' auto 'wet wet' 16px / auto auto; justify-content: center; align-items: center; gap: 1px 6px; padding: 6px 4px 5px; border: 0; border-radius: calc(var(--radius-lg) - 6px); background: none; color: var(--ink); font: inherit; cursor: pointer; transition: background 160ms; }
+.day { grid-row: 1; display: grid; grid-template: 'name name' auto 'icon hi' 1fr 'icon lo' 1fr 'range range' auto 'wet wet' minmax(16px, auto) / auto auto; justify-content: center; align-items: center; gap: 1px 6px; padding: 6px 4px 5px; border: 0; border-radius: calc(var(--radius-lg) - 6px); background: none; color: var(--ink); font: inherit; cursor: pointer; transition: background 160ms; }
 .day:hover, .day[aria-expanded="true"] { background: color-mix(in srgb, var(--surface-raised) 82%, transparent); }
 .day[aria-expanded="true"] .day-name b { color: var(--accent); }
 .day-name { grid-area: name; display: flex; justify-content: center; align-items: baseline; gap: 5px; }
@@ -135,7 +135,7 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
 .day-lo { grid-area: lo; align-self: start; color: var(--ink-muted); }
 .day-range { grid-area: range; position: relative; width: 72px; max-width: 100%; height: 4px; margin: 3px auto 1px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 14%, transparent); }
 .day-range i { position: absolute; inset: 0 calc(100% - var(--to)) 0 var(--from); border-radius: inherit; background: linear-gradient(90deg, var(--cold), var(--warm)); }
-.day-wet { grid-area: wet; display: flex; justify-content: center; gap: 6px; letter-spacing: 0; white-space: nowrap; overflow: hidden; }
+.day-wet { grid-area: wet; display: flex; flex-wrap: wrap; justify-content: center; gap: 0 6px; letter-spacing: 0; white-space: nowrap; overflow: hidden; }
 .day-detail { grid-area: 2 / 1 / 3 / -1; display: grid; grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-6); margin-top: 6px; padding: var(--space-4) var(--space-3) var(--space-3); border-top: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); }
 .day-detail > .heading { grid-column: 1 / -1; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: var(--space-3); margin: 0; }
@@ -151,7 +151,7 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
 .chart-ticks span { position: absolute; transform: translateX(-50%); }
 
 /* A row for the wind only when one of the days is windy */
-.days--wind > .day { grid-template: 'name name' auto 'icon hi' 1fr 'icon lo' 1fr 'range range' auto 'wet wet' 16px 'wind wind' 16px / auto auto; }
+.days--wind > .day { grid-template: 'name name' auto 'icon hi' 1fr 'icon lo' 1fr 'range range' auto 'wet wet' minmax(16px, auto) 'wind wind' 16px / auto auto; }
 
 /* Tiles with their instruments */
 .more { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
@@ -197,6 +197,7 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
 .theme .thumb { position: absolute; inset: 0; width: 100%; height: 100%; transition: transform 500ms cubic-bezier(.2, .8, .2, 1); }
 .theme::after { content: ''; position: absolute; inset: 40% 0 0; background: linear-gradient(transparent, #000a); }
 .theme > span { z-index: 1; align-self: end; grid-area: 1 / 1; padding: var(--space-2) var(--space-3); text-shadow: 0 1px 4px #000a; }
+.theme > span.label:has(+ .caption) { padding-right: 44px; } /* the drawn name keeps its place */
 .theme > span.caption { justify-self: end; opacity: .9; }
 .theme[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px var(--accent); }
 .theme:hover .thumb { transform: scale(1.07); }
@@ -224,6 +225,10 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
 .sheet { position: fixed; top: 0; right: 0; bottom: 0; width: min(460px, 100%); display: grid; grid-auto-rows: max-content; align-content: start; gap: var(--space-4); padding: calc(env(safe-area-inset-top, 0px) + var(--space-4)) var(--space-4) calc(var(--space-8) + var(--safe-bottom)); overflow-y: auto; background: color-mix(in srgb, var(--bg) 86%, transparent); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); border-left: 1px solid var(--line); box-shadow: var(--sheet); animation: sheet-in 240ms ease-out; }
 .sheet-head { display: flex; justify-content: space-between; align-items: center; }
 .setting { display: grid; gap: var(--space-2); justify-items: start; }
+/* Eight languages: three by three, the system's own over two places */
+.langs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; border-radius: var(--radius-lg); }
+.langs button { min-height: 36px; padding: 0 var(--space-1); border-radius: calc(var(--radius-lg) - var(--space-1)); font-family: var(--font-sans); }
+.langs button:first-child { grid-column: span 2; }
 #sheet.again * { animation: none; }
 @keyframes sheet-in { from { transform: translateX(24px); opacity: 0; } }
 @keyframes sheet-fade { from { opacity: 0; } }
@@ -270,6 +275,7 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
 @media (max-width: 719px) {
   .only-narrow { display: grid; }
   .brand, .pills { display: none; }
+  .bar-status { white-space: normal; line-height: 15px; text-wrap: balance; } /* two lines where the buttons leave no room for one */
   #bar { padding-left: var(--space-2); }
   .page { padding-inline: var(--space-3); }
   .first { min-height: 0; grid-template-rows: auto; }

@@ -11,11 +11,16 @@
 /* Language: CJK glyph shapes follow the lang attribute. */
 [lang|="ja"] { --font-sans: var(--font-sans-ja); }
 [lang|="zh"] { --font-sans: var(--font-sans-zh); }
+[lang|="ko"] { --font-sans: var(--font-sans-ko); word-break: keep-all; } /* Korean breaks between words, not inside them */
 
 /* Theme detail: the few things a theme changes besides colour. */
 [data-theme="phosphor"] { --font-sans: var(--font-mono); --font-display: var(--font-mono); }
 [data-theme="pixel"] { --font-display: "DotGothic16", var(--font-mono); --radius-sm: 0px; --radius-md: 4px; --radius-lg: 4px; --radius-full: 4px; }
 [data-theme="sumi"], [data-theme^="sakura"], [data-theme^="momiji"] { --font-display: "Shippori Mincho", "Yu Mincho", serif; }
+/* The two drawn typefaces have Latin letters only here, and what would stand in for them is Japanese: square Russian letters, missing Chinese ones. */
+:is([data-theme="sumi"], [data-theme^="sakura"], [data-theme^="momiji"]):lang(ru) { --font-display: "Shippori Mincho", Cambria, Georgia, "Noto Serif", serif; }
+:is([data-theme="sumi"], [data-theme^="sakura"], [data-theme^="momiji"]):lang(zh) { --font-display: "Shippori Mincho", "Noto Serif SC", "Noto Serif CJK SC", "Microsoft YaHei UI", serif; }
+:is([data-theme="sumi"], [data-theme^="sakura"], [data-theme^="momiji"]):lang(ko) { --font-display: "Shippori Mincho", "Noto Serif KR", "Noto Serif CJK KR", "Malgun Gothic", serif; }
 [data-theme="cyberpunk"] { --radius-sm: 0px; --radius-md: 2px; --radius-lg: 4px; --radius-full: 2px; }
 
 /* ---- Condition scenes ---- */

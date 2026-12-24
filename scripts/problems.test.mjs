@@ -5,18 +5,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PROBLEMS } from '../src/problem-words.ts';
+import { PROBLEMS, problemWords } from '../src/problem-words.ts';
 import { outage, placeOf } from '../src/problems.ts';
 
 const file = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 
-test('every problem has its words in Japanese and Chinese', () => {
+import './words.test.mjs'; // the words of every language; here too, so that whoever runs this file runs them
+
+test('every problem has its words in every language', () => {
   const codes = [...file('src-tauri/src/problem_list.rs').matchAll(/^ {4}\w+ = (\d+), "/gm)].map((m) => m[1]);
   assert.ok(codes.length > 10);
   assert.deepEqual(Object.keys(PROBLEMS).sort(), [...codes].sort());
   for (const [code, words] of Object.entries(PROBLEMS)) {
     for (const w of [...words.ja, ...words.zh]) assert.ok(w.length > 1, code);
     assert.equal(words.ja.length + words.zh.length, 6);
+    for (const l of ['de', 'es', 'ru', 'ko']) {
+      const own = problemWords(l, +code);
+      assert.equal(own?.length, 3, `${l} ${code}`);
+      assert.ok(own.every((w) => w.length > 1) && own.slice(1).every((w) => w.endsWith('.')) && !own[0].endsWith('.'), `${l} ${code}: ${own}`);
+    }
+    assert.equal(problemWords('en', +code), undefined);
     assert.ok(words.ja.slice(1).every((w) => w.endsWith('。')) && words.zh.slice(1).every((w) => w.endsWith('。')), code);
   }
 });

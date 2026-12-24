@@ -27,7 +27,7 @@ const SUITE_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDh
 /// Far more than the setup needs (about 6 MB).
 const MAX_SETUP: u64 = 100 << 20;
 
-/// What the page shows. Errors are a key the page has words for, in all three languages.
+/// What the page shows. Errors are a key the page has words for, in every language.
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {

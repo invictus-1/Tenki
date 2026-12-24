@@ -10,6 +10,8 @@ mod problems;
 mod trouble;
 #[cfg(windows)]
 mod update;
+#[cfg(windows)]
+mod words;
 
 #[cfg(windows)]
 mod placement {

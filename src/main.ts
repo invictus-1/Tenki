@@ -10,6 +10,11 @@ import '@fontsource/ibm-plex-sans/latin-500.css';
 import '@fontsource/ibm-plex-sans/latin-600.css';
 import '@fontsource/ibm-plex-mono/latin-500.css';
 import '@fontsource/ibm-plex-mono/latin-600.css';
+import '@fontsource/ibm-plex-sans/cyrillic-400.css';
+import '@fontsource/ibm-plex-sans/cyrillic-500.css';
+import '@fontsource/ibm-plex-sans/cyrillic-600.css';
+import '@fontsource/ibm-plex-mono/cyrillic-500.css';
+import '@fontsource/ibm-plex-mono/cyrillic-600.css';
 import '@fontsource/dotgothic16/latin-400.css';
 import '@fontsource/shippori-mincho/latin-500.css';
 import './ds/tokens.css';
@@ -22,9 +27,10 @@ import { version as VERSION } from '../package.json';
 import { STRONG, WINDY, peakGust, windScale } from './wind';
 import { agreement, current, ended, hourAt, hourPart, nextChange, nowIndex, placeTime, MODELS, type Day, type Forecast, type Hour, type Kind } from './blend';
 import { fetchForecast, FetchError, locate, searchPlaces, type FailKind, type Trip } from './api';
-import { compass, LANGS, setLang, t, weekday } from './i18n';
+import { compass, dayMonth, lang, LANGS, num, pct, setLang, t, tag, weekday } from './i18n';
 import type { SceneState } from './scene';
-import { PROBLEMS } from './problem-words';
+import { problemWords } from './problem-words';
+import { themeName } from './theme-names';
 import { clearProblems, endedBadly, noteProblem, readProblems, recordProblems, watchPage, type Problem, type ProblemLog } from './problems';
 import { LANDS } from './scenes';
 import { createView, thumb } from './view';
@@ -81,9 +87,9 @@ function forecastOf(id: string): Forecast | null {
 const deg = (c: number): string => `${Math.round(settings.temp === 'f' ? (c * 9) / 5 + 32 : c)}°`;
 /** A difference between temperatures, in the chosen unit. */
 const gap = (c: number): number => (settings.temp === 'f' ? (c * 9) / 5 : c);
-const WIND = { kmh: [1, 'km/h'], ms: [1 / 3.6, 'm/s'], mph: [0.621371, 'mph'] } as const;
-const wind = (kmh: number): number => Math.round(kmh * WIND[settings.wind][0]);
-const windUnit = (): string => WIND[settings.wind][1];
+const WIND = { kmh: 1, ms: 1 / 3.6, mph: 0.621371 } as const;
+const wind = (kmh: number): number => Math.round(kmh * WIND[settings.wind]);
+const windUnit = (): string => t(`u.${settings.wind}`);
 /** Gusts for the graphs: a forecast without them must not draw a line below the wind. */
 const gustOf = (h: Hour): number => Math.max(h.wind, h.gust);
 const gustText = (hs: Hour[]): string => {
@@ -92,7 +98,7 @@ const gustText = (hs: Hour[]): string => {
 };
 /** The scale beside a wind graph, in the chosen unit, and the height of a speed (km/h) between `bottom` and `top`. */
 function windAxis(hs: Hour[], top: number, bottom: number): { marks: [number, number][]; y: (kmh: number) => number } {
-  const f = WIND[settings.wind][0], s = windScale(Math.max(...hs.map(gustOf)) * f, 25 * f);
+  const f = WIND[settings.wind], s = windScale(Math.max(...hs.map(gustOf)) * f, 25 * f);
   const y = (kmh: number): number => bottom - ((kmh * f) / s.top) * (bottom - top);
   return { marks: s.marks.map((m) => [m, y(m / f)]), y };
 }
@@ -107,9 +113,9 @@ const pop5 = (p: number): number => Math.round(p / 5) * 5;
 function amtParts(v: number, what: 'rain' | 'snow'): [string, string] {
   if (settings.precip === 'in') {
     const inch = v / (what === 'rain' ? 25.4 : 2.54), dp = what === 'rain' ? 2 : 1, min = 10 ** -dp;
-    return [v > 0 && inch < min ? `<${min}` : inch.toFixed(dp), 'in'];
+    return [v > 0 && inch < min ? `<${num(min, dp)}` : num(inch, dp), t('u.in')];
   }
-  return [v >= 10 ? String(Math.round(v)) : v.toFixed(1), what === 'rain' ? 'mm' : 'cm'];
+  return [v >= 10 ? String(Math.round(v)) : num(v, 1), t(what === 'rain' ? 'u.mm' : 'u.cm')];
 }
 const amt = (v: number, what: 'rain' | 'snow'): string => amtParts(v, what).join(' ');
 const DROP = '<svg class="amt-ic amt-ic--rain" viewBox="0 0 10 12" aria-hidden="true"><path d="M5 .6C6.9 3.5 9 5.7 9 7.9a4 4 0 0 1-8 0C1 5.7 3.1 3.5 5 .6Z"/></svg>';
@@ -123,7 +129,7 @@ const kindName = (k: Kind): string => t(`k.${k.replace(/-(day|night)$/, '')}`);
 const placeName = (p: Place): string => (p.here ? t('currentLocation') : p.name);
 const clock = (ms: number): string => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 /** The time, with the date in front when it was not today. */
-const since = (ms: number): string => { const d = new Date(ms); return d.toDateString() === new Date().toDateString() ? clock(ms) : `${d.getMonth() + 1}/${d.getDate()} ${clock(ms)}`; };
+const since = (ms: number): string => { const d = new Date(ms); return d.toDateString() === new Date().toDateString() ? clock(ms) : `${dayMonth(d.getMonth() + 1, d.getDate())} ${clock(ms)}`; };
 const scene = (k: Kind, size: number, still = true, label?: string): string => window.Tenki.scene(k, { size, still, label });
 
 const icon = (d: string): string => `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">${d}</svg>`;
@@ -148,7 +154,8 @@ function summary(fc: Forecast, i: number): string {
   const c = kindName(fc.hours[i].kind), next = nextChange(fc.hours, i);
   if (!next) return c;
   const h = fc.hours[next.at];
-  return next.dry ? t('until', { c, t: hhmm(h.time) }) : t('from', { c, w: kindName(h.kind).toLowerCase(), t: hhmm(h.time) });
+  const w = kindName(h.kind); // in the middle of a line, where only German nouns keep their capital
+  return next.dry ? t('until', { c, t: hhmm(h.time) }) : t('from', { c, w: lang() === 'de' ? w : w.toLowerCase(), t: hhmm(h.time) });
 }
 
 const clockAt = (fc: Forecast): string => hhmm(placeTime(fc, Date.now()));
@@ -166,7 +173,7 @@ function confidence(hs: Hour[]): string {
   return `<section class="tk-card tk-conf" aria-label="${esc(`${t('agreement')}: ${head}`)}">
     <div class="tk-conf__head"><span class="label">${t('agreement')}</span><span class="label">${head}</span></div>
     <div class="tk-conf__bar" aria-hidden="true">${[1, 2, 3, 4, 5].map((n) => `<i${n <= a.level ? ' class="on"' : ''}></i>`).join('')}</div>
-    <div class="caption tk-muted">${t('tempWithin', { v: gap(a.spread).toFixed(1) })} · ${t('rainIn', { a: a.rainFor, n: a.models.length })}</div>
+    <div class="caption tk-muted">${t('tempWithin', { v: num(gap(a.spread), 1) })} · ${t('rainIn', { a: a.rainFor, n: a.models.length })}</div>
     <div class="tk-conf__models data-sm">${chips}</div>
   </section>`;
 }
@@ -222,9 +229,9 @@ function dayDetail(fc: Forecast, d: Day): string {
   const [up, down] = d.sunrise && d.sunset ? daylight(d) : [0, 0], light = down - up;
   const stats = [
     stat(t('feelsLabel'), `${deg(Math.min(...feels))} – ${deg(Math.max(...feels))}`),
-    stat(t('precip'), wetParts(d).join(' ') || amt(0, 'rain'), t('chance', { v: pop5(d.pop) })),
-    stat(t('wind'), `${wind(windiest.wind)} ${WIND[settings.wind][1]} ${compass(windiest.dir)}`, gustText(hs)),
-    stat(t('humidity'), `${Math.round(hs.reduce((s, h) => s + h.hum, 0) / hs.length)}%`, t('dew', { v: deg(hs.reduce((s, h) => s + h.dew, 0) / hs.length) })),
+    stat(t('precip'), wetParts(d).join(' ') || amt(0, 'rain'), t('chance', { v: pct(pop5(d.pop)) })),
+    stat(t('wind'), `${wind(windiest.wind)} ${windUnit()} ${compass(windiest.dir)}`, gustText(hs)),
+    stat(t('humidity'), pct(Math.round(hs.reduce((s, h) => s + h.hum, 0) / hs.length)), t('dew', { v: deg(hs.reduce((s, h) => s + h.dew, 0) / hs.length) })),
     d.uv != null ? stat(t('uv'), String(Math.round(d.uv)), uvLevel(d.uv)) : '',
     d.sunrise && d.sunset ? stat(t('daylight'), `${hhmm(d.sunrise)} – ${hhmm(d.sunset)}`, t('dur', { h: Math.floor(light / 60), m: light % 60 })) : '',
     stat(t('agreement'), t(`lv.${agreement(hs).level}`), t('nOfM', { a: agreement(hs).agree, n: agreement(hs).models.length })),
@@ -267,7 +274,7 @@ function ribbon(fc: Forecast, i: number): string {
       marks += `<g class="rb-sun" transform="translate(${(x(j) + (minutes(s) % 60) * (HW / 60)).toFixed(1)} 0)"><line y1="50" y2="${RH - 34}"/><path d="${rise ? 'M-5,0a5,5 0 0 1 10,0zM0,-8v-4M-7.500,-5.500l-2.500,-2.500M7.500,-5.500l2.500,-2.500' : 'M-5,0a5,5 0 0 1 10,0zM0,-13v5M-2.800,-10.500l2.800,2.800 2.800,-2.800'}" transform="translate(0 ${RH - 18})"/></g>`;
     }
     const label = first ? `<b class="label" data-day="${date}">${weekday(date)}</b>` : `<span class="${j ? 'data-sm' : 'caption'}">${j ? h.time.slice(11, 13) : t('now')}</span>`;
-    cells += `<div class="rb-hour">${label}${scene(h.kind, 26)}<span class="data" style="top:${(yOf(h.temp) - 23).toFixed(0)}px">${deg(h.temp)}</span>${p >= 10 ? `<span class="data-sm rb-pop">${p}%</span>` : ''}<span class="data-sm rb-blow" style="top:${WB + 4}px"><svg viewBox="0 0 12 12" aria-hidden="true" style="transform:rotate(${(h.dir + 180) % 360}deg)"><path d="M6 11V1.500M2.300 5.200 6 1.500l3.700 3.700"/></svg>${wind(h.wind)}</span></div>`;
+    cells += `<div class="rb-hour">${label}${scene(h.kind, 26)}<span class="data" style="top:${(yOf(h.temp) - 23).toFixed(0)}px">${deg(h.temp)}</span>${p >= 10 ? `<span class="data-sm rb-pop">${pct(p)}</span>` : ''}<span class="data-sm rb-blow" style="top:${WB + 4}px"><svg viewBox="0 0 12 12" aria-hidden="true" style="transform:rotate(${(h.dir + 180) % 360}deg)"><path d="M6 11V1.500M2.300 5.200 6 1.500l3.700 3.700"/></svg>${wind(h.wind)}</span></div>`;
   });
   const bars = hs.map((h, j) => (h.pop >= 8 ? `<rect x="${x(j) - 15}" y="${(RH - 16 - h.pop * 0.3).toFixed(1)}" width="30" height="${(h.pop * 0.3).toFixed(1)}" rx="3"/>` : '')).join('');
   const blow = curve(hs.map((h, j): [number, number] => [x(j), air.y(h.wind)])), gusts = curve(hs.map((h, j): [number, number] => [x(j), air.y(gustOf(h))]));
@@ -363,9 +370,9 @@ function showMoment(): void {
   const wet = day ? wetParts(day) : [];
   put('meta', [
     day ? `<span class="hilo"><b>${deg(day.hi)}</b> ${deg(day.lo)}</span>` : '', `<span>${t('feels', { v: deg(h.feels) })}</span>`,
-    !live ? `<span>${t('chance', { v: pop5(h.pop) })}</span>` : !day ? '' : wet.length ? `<span>${wet.join(' ')} ${t('today')}</span>` : `<span>${t('dryToday')}</span>`,
+    !live ? `<span>${t('chance', { v: pct(pop5(h.pop)) })}</span>` : !day ? '' : wet.length ? `<span>${t('wetToday', { v: wet.join(' ') })}</span>` : `<span>${t('dryToday')}</span>`,
   ].join(''));
-  put('wind-text', `${t('wind')} ${wind(h.wind)} ${WIND[settings.wind][1]}`);
+  put('wind-text', `${t('wind')} ${wind(h.wind)} ${windUnit()}`);
   put('lane', `<b>${t('wind')} ${wind(h.wind)}</b> ${windUnit()}<i></i>${gustText([h])}`);
   turnArrow(h.dir + 180);
   put('tiles', tiles(fc, j, h, day, live));
@@ -378,12 +385,12 @@ function daily(fc: Forecast, today: string): string {
   const days = fc.days.filter((d) => d.date >= today);
   if (!days.length) return ''; // an old forecast in its last hours
   const min = Math.min(...days.map((d) => d.lo)), span = Math.max(1, Math.max(...days.map((d) => d.hi)) - min);
-  const pct = (c: number): string => `${Math.round(((c - min) / span) * 100)}%`;
+  const at = (c: number): string => `${Math.round(((c - min) / span) * 100)}%`;
   const blows = days.map((d) => Math.max(0, ...fc.hours.slice(d.from, d.to).map((h) => h.wind)));
   const rows = days.map((d: Day, k) => {
     const open = openDay === d.date, wet = wetParts(d);
     const air = blows[k] >= WINDY ? `<span class="day-wind data-sm${blows[k] >= STRONG ? ' strong' : ''}">${GUST}<span class="sr">${t('wind')} </span>${wind(blows[k])}<span class="sr"> ${windUnit()}</span></span>` : '';
-    return `<button class="day" data-act="day" data-id="${d.date}" aria-expanded="${open}"><span class="day-name"><b class="label">${d.date === today ? t('today') : weekday(d.date)}</b><span class="data-sm tk-muted">${+d.date.slice(5, 7)}/${+d.date.slice(8, 10)}</span></span>${scene(d.kind, 34, true, kindName(d.kind))}<span class="data day-hi">${deg(d.hi)}</span><span class="day-range" style="--from:${pct(d.lo)};--to:${pct(d.hi)}"><i></i></span><span class="data day-lo">${deg(d.lo)}</span><span class="day-wet data-sm">${wet.length ? wet.map((w) => `<span>${w}</span>`).join('') : d.pop >= 10 ? `<span class="tk-muted">${pop5(d.pop)}%</span>` : ''}${air}</span>${air}</button>${open ? dayDetail(fc, d) : ''}`;
+    return `<button class="day" data-act="day" data-id="${d.date}" aria-expanded="${open}"><span class="day-name"><b class="label">${d.date === today ? t('today') : weekday(d.date)}</b><span class="data-sm tk-muted">${dayMonth(+d.date.slice(5, 7), +d.date.slice(8, 10))}</span></span>${scene(d.kind, 34, true, kindName(d.kind))}<span class="data day-hi">${deg(d.hi)}</span><span class="day-range" style="--from:${at(d.lo)};--to:${at(d.hi)}"><i></i></span><span class="data day-lo">${deg(d.lo)}</span><span class="day-wet data-sm">${wet.length ? wet.map((w) => `<span>${w}</span>`).join('') : d.pop >= 10 ? `<span class="tk-muted">${pct(pop5(d.pop))}</span>` : ''}${air}</span>${air}</button>${open ? dayDetail(fc, d) : ''}`;
   }).join('');
   return `<section><h2 class="sr">${t('daily', { n: days.length })}</h2><div class="tk-card days${blows.some((b) => b >= WINDY) ? ' days--wind' : ''}" style="--n:${days.length}">${rows}</div></section>`;
 }
@@ -408,16 +415,16 @@ function tiles(fc: Forecast, i: number, h: Hour, day: Day | undefined, live: boo
   const prA = Math.max(-125, Math.min(125, ((h.pres - 1013) / 40) * 125));
   const press = `<path class="g-tick" d="${ticks(21, -125, 125, 38, 4)}${ticks(5, -125, 125, 38, 8)}"/><path class="g-arc g-accent" d="${arc(26, Math.min(0, prA), Math.max(0.5, prA))}"/><path class="g-hand" d="M40,40L${polar(28, prA)}"/><circle class="g-main" cx="40" cy="40" r="4.500"/>`;
   const out = [
-    tile(t('wind'), String(wind(h.wind)), WIND[settings.wind][1], `${compass(h.dir)}, ${gustText([h])}`, vane),
+    tile(t('wind'), String(wind(h.wind)), windUnit(), `${compass(h.dir)}, ${gustText([h])}`, vane),
     tile(t('humidity'), String(h.hum), '%', t('dew', { v: deg(h.dew) }), `<clipPath id="drop"><path d="${DROPLET}"/></clipPath><g clip-path="url(#drop)">${water(72 - h.hum * 0.58)}</g><path class="g-rim" d="${DROPLET}"/>`),
     tile(t('uv'), h.uv === null ? '–' : String(Math.round(uv)), '', h.uv === null ? '' : live && day?.uv != null ? t('peakToday', { l: uvLevel(uv), v: Math.round(day.uv) }) : uvLevel(uv), uvArt),
-    tile(t('pressure'), String(h.pres), 'hPa', t(later > 1 ? 'rising' : later < -1 ? 'falling' : 'steady'), press),
+    tile(t('pressure'), String(h.pres), t('u.hpa'), t(later > 1 ? 'rising' : later < -1 ? 'falling' : 'steady'), press),
   ];
   if (day) {
     // Snow leads when there is any; otherwise rain.
     const what = day.snow >= 0.1 ? 'snow' : 'rain', [n, unit] = amtParts(what === 'snow' ? day.snow : day.rain, what);
     const full = Math.min(1, what === 'snow' ? Math.sqrt(day.snow / 30) : Math.sqrt(day.rain / 40));
-    const sub = what === 'snow' && day.rain >= 0.1 ? t('plusRain', { r: amt(day.rain, 'rain') }) : t('chance', { v: pop5(day.pop) });
+    const sub = what === 'snow' && day.rain >= 0.1 ? t('plusRain', { r: amt(day.rain, 'rain') }) : t('chance', { v: pct(pop5(day.pop)) });
     out.push(tile(t(what === 'snow' ? 'snowLabel' : 'precip'), n, unit, `${live ? t('today') : weekday(day.date)} · ${sub}`, `<clipPath id="tube"><rect x="26" y="10" width="26" height="62" rx="11"/></clipPath><g clip-path="url(#tube)">${water(74 - full * 58, what === 'snow' ? ' g-snow' : '')}</g><rect class="g-rim" x="26" y="10" width="26" height="62" rx="11"/><path class="g-tick" d="M58,22h7M58,34h4M58,46h7M58,58h4"/>`));
   }
   // The moon's age from a known new moon (6 January 2000, 18:14 UTC); good to a few hours.
@@ -470,7 +477,10 @@ function drawBar(): void {
 }
 
 /** The places to look out at. */
-const themeCards = (): string => THEMES.map((th) => `<button class="theme" data-act="set" data-key="theme" data-val="${th.id}" aria-pressed="${th.id === settings.theme}">${thumb(th.id)}<span class="label">${settings.lang === 'en' ? th.name : LANDS[th.id].kanji}</span>${settings.lang === 'en' ? `<span class="caption" lang="ja">${LANDS[th.id].kanji}</span>` : ''}</button>`).join('');
+const themeCards = (): string => THEMES.map((th) => {
+  const [name, beside] = themeName(th.id, th.name, LANDS[th.id].kanji, lang());
+  return `<button class="theme" data-act="set" data-key="theme" data-val="${th.id}" aria-pressed="${th.id === settings.theme}">${thumb(th.id)}<span class="label">${name}</span>${beside ? `<span class="caption" lang="ja">${beside}</span>` : ''}</button>`;
+}).join('');
 
 function placeRows(withRemove: boolean): string {
   const cur = active();
@@ -649,9 +659,9 @@ const why = (kind: string | null | undefined = failKind, status = failStatus): s
 /** The last refreshes, newest first: when, and how each went. */
 function connectionLog(): string {
   const rows = loadLog().slice(0, 12).map((e) => {
-    const when = new Date(e.at), at = `${String(when.getMonth() + 1).padStart(2, '0')}/${String(when.getDate()).padStart(2, '0')} ${clock(e.at)}`;
+    const when = new Date(e.at), at = `${dayMonth(when.getMonth() + 1, when.getDate(), true)} ${clock(e.at)}`;
     const how = e.ok
-      ? `<span class="log-ok">${t('logOk', { s: (e.ms / 1000).toFixed(1) })}</span>`
+      ? `<span class="log-ok">${t('logOk', { s: num(e.ms / 1000, 1) })}</span>`
       : `<span class="log-fail">${why(e.kind, e.status)}</span>`;
     return `<li class="${e.ok ? 'ok' : 'fail'}"><span class="data tk-muted">${at}</span><span class="log-how caption">${how}${e.route === 'native' ? ` <span class="tk-muted">${t('logNative')}</span>` : ''}</span></li>`;
   }).join('');
@@ -672,7 +682,7 @@ function told(when: string): string {
   return since(ANDROID ? Date.UTC(y, m - 1, d, h, min) : new Date(y, m - 1, d, h, min).getTime());
 }
 function problemRow(p: Problem): string {
-  const [place, what, fix] = (settings.lang !== 'en' && PROBLEMS[p.code]?.[settings.lang]) || [p.place, p.what, p.fix];
+  const [place, what, fix] = problemWords(lang(), p.code) ?? [p.place, p.what, p.fix];
   return `<li><span class="problem-head"><b>${esc(place)}</b><span class="caption tk-muted">${esc(told(p.when))}${p.times > 1 ? ` · ${t('times', { n: p.times })}` : ''}</span></span>
     <span>${esc(what)}</span><span class="tk-muted">${esc(fix)}</span>
     <span class="log-detail">code ${p.code}${p.detail ? ` · ${esc(p.detail)}` : ''} · ${esc(p.spot)} · Tenki ${esc(p.version)}</span></li>`;
@@ -734,8 +744,11 @@ function drawSheet(): void {
   const typed = again ? (document.getElementById('q') as HTMLInputElement | null)?.value ?? '' : '';
   el.classList.toggle('again', again);
   const head = (title: string): string => `<header class="sheet-head"><h2 class="title">${title}</h2><button class="icon-btn" data-act="close" aria-label="${t('close')}">${I.x}</button></header>`;
-  const seg = (name: string, value: string, opts: [string, string, string?][]): string =>
-    `<div class="tk-seg" role="group" aria-label="${name}">${opts.map(([v, label, lang]) => `<button data-act="set" data-key="${name}" data-val="${v}" aria-pressed="${v === value}"${lang ? ` lang="${lang}"` : ''}>${label}</button>`).join('')}</div>`;
+  const key = (name: string, v: string, value: string, label: string, more = ''): string => `<button data-act="set" data-key="${name}" data-val="${v}" aria-pressed="${v === value}"${more}>${label}</button>`;
+  const seg = (name: 'temp' | 'wind' | 'precip' | 'sky', value: string, opts: [string, string][]): string =>
+    `<div class="tk-seg" role="group" aria-label="${t(name === 'sky' ? 'background' : 'units')}">${opts.map(([v, label]) => key(name, v, value, label)).join('')}</div>`;
+  // Three by three: the system's language takes two places, then the seven, each by its own name in its own letters.
+  const langs = (): string => `<div class="tk-seg langs" role="group" aria-label="${t('language')}">${key('lang', 'auto', settings.lang, t(ANDROID ? 'langAutoPhone' : 'langAuto'))}${LANGS.map((l) => key('lang', l.id, settings.lang, l.label, ` lang="${l.tag}"`)).join('')}</div>`;
   let body: string;
   if (sheet === 'places') {
     body = `${head(t('places'))}
@@ -747,8 +760,8 @@ function drawSheet(): void {
     body = `${head(t('problems'))}${problemSheet()}`;
   } else {
     body = `${head(t('settings'))}
-      <div class="setting"><span class="label tk-muted">${t('language')}</span>${seg('lang', settings.lang, LANGS.map((l) => [l.id, l.label, l.tag]))}</div>
-      <div class="setting"><span class="label tk-muted">${t('units')}</span><div class="row">${seg('temp', settings.temp, [['c', '°C'], ['f', '°F']])}${seg('wind', settings.wind, [['kmh', 'km/h'], ['ms', 'm/s'], ['mph', 'mph']])}${seg('precip', settings.precip, [['mm', 'mm'], ['in', 'in']])}</div></div>
+      <div class="setting"><span class="label tk-muted">${t('language')}</span>${langs()}</div>
+      <div class="setting"><span class="label tk-muted">${t('units')}</span><div class="row">${seg('temp', settings.temp, [['c', '°C'], ['f', '°F']])}${seg('wind', settings.wind, [['kmh', t('u.kmh')], ['ms', t('u.ms')], ['mph', t('u.mph')]])}${seg('precip', settings.precip, [['mm', t('u.mm')], ['in', t('u.in')]])}</div></div>
       <div class="setting"><span class="label tk-muted">${t('theme')}</span><div class="themes" role="group" aria-label="${t('theme')}">${themeCards()}</div></div>
       <div class="setting"><span class="label tk-muted">${t('background')}</span>${seg('sky', settings.sky, [['on', t('sky.on')], ['still', t('sky.still')], ['off', t('sky.off')]])}</div>
       ${DESKTOP ? `<div class="setting"><span class="label tk-muted">${t('autostart')}</span><div class="tk-seg" role="group" aria-label="${t('autostart')}"><button data-act="autostart" data-val="1" aria-pressed="${autostart === true}">${t('on')}</button><button data-act="autostart" data-val="0" aria-pressed="${autostart === false}">${t('off')}</button></div><span class="caption tk-muted">${t('trayNote')}</span></div>` : ''}
@@ -823,7 +836,7 @@ function updRow(): string {
   const busy = upd.s === 'checking' || upd.s === 'getting' || upd.s === 'starting';
   let line = '', more = '';
   if (upd.s === 'checking') line = t('updChecking');
-  else if (upd.s === 'getting') line = t('updGetting', { p: updDone });
+  else if (upd.s === 'getting') line = t('updGetting', { p: pct(updDone) });
   else if (upd.s === 'starting') line = t(DESKTOP ? 'updStarting' : 'updPhone');
   else if (upd.s === 'error') line = updWhy(upd.why);
   else if (upd.s === 'done' && !upd.newer) line = t('updNewest', { v: upd.current });
@@ -896,7 +909,7 @@ async function setAutostart(on: boolean): Promise<void> {
 function applySettings(): void {
   setLang(settings.lang);
   const root = document.documentElement;
-  root.lang = LANGS.find((l) => l.id === settings.lang)!.tag;
+  root.lang = tag();
   root.classList.toggle('no-view', settings.sky === 'off');
   root.classList.toggle('still', settings.sky !== 'on');
   view.show(settings.sky !== 'off');
@@ -1047,12 +1060,12 @@ function onSearch(q: string, wait = 250): void {
   const seq = ++searchSeq; // an answer to what was typed before no longer counts
   addFirst = false;
   q = q.trim();
-  const min = /[^\x00-\x7f]/.test(q) ? 1 : 2; // one character is a word in Japanese and Chinese
+  const min = /[\u3040-\u30ff\u3400-\u9fff]/.test(q) ? 1 : 2; // one character is a word in Japanese and Chinese
   if (q.length < min) { results = []; foundFor = ''; renderResults(); return; }
   searchTimer = window.setTimeout(async () => {
     let msg = '', failed = false;
     try {
-      const r = await searchPlaces(q, settings.lang);
+      const r = await searchPlaces(q, lang());
       if (seq !== searchSeq) return;
       results = r;
       if (!r.length) msg = t('noPlaces');
@@ -1140,7 +1153,7 @@ document.addEventListener('input', (e) => {
 // Letting go of the preview slider: the main page gets its way back to the live forecast.
 document.addEventListener('change', (e) => { if ((e.target as HTMLElement).id === 'demo-hour') renderMain(); });
 document.addEventListener('keydown', (e) => {
-  if (e.isComposing) return; // Enter and Esc belong to the Japanese or Chinese input while it is converting
+  if (e.isComposing) return; // Enter and Esc belong to the Japanese, Chinese or Korean input while it is converting
   if (e.key === 'Escape' && sheet) { e.preventDefault(); back(); }
   const q = e.target as HTMLInputElement;
   if (q.id !== 'q') return;
@@ -1212,6 +1225,9 @@ document.addEventListener('visibilitychange', () => {
 // When the network comes back (after sleep, or a dropped Wi-Fi), update straight away instead of waiting.
 addEventListener('online', () => { if (status === 'error' || failKind) void load(true); });
 
+// Windows or the phone got another language while Tenki was open.
+addEventListener('languagechange', () => { if (settings.lang === 'auto') { applySettings(); renderAll(); } });
+
 // ---------- start: paint the cached forecast first, then refresh ----------
 ambient.start(DESKTOP); // one 30 fps clock for everything that moves; rests when nobody is looking
 applySettings();
@@ -1222,10 +1238,10 @@ if (NATIVE) void endedBadly().then((yes) => { if (yes) sayEndedBadly(); }).catch
 
 // On Windows: take over, once, the theme and language picked in Tenki Setup.
 if (DESKTOP) {
-  void import('@tauri-apps/api/core').then(({ invoke }) => invoke<[string | null, string | null]>('first_run')).then(([theme, lang]) => {
-    if (!theme && !lang) return;
+  void import('@tauri-apps/api/core').then(({ invoke }) => invoke<[string | null, string | null]>('first_run')).then(([theme, picked]) => {
+    if (!theme && !picked) return;
     if (theme && THEMES.some((x) => x.id === theme)) settings.theme = theme;
-    if (lang && LANGS.some((l) => l.id === lang)) settings.lang = lang as Settings['lang'];
+    if (LANGS.some((l) => l.id === picked)) settings.lang = picked as Settings['lang'];
     saveSettings(settings); applySettings(); renderAll();
   }).catch(() => {});
 }

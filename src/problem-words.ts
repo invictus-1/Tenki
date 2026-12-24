@@ -2,8 +2,13 @@
 // Copyright (c) 2026 invictus-1. Additional terms under section 7: see ADDITIONAL-TERMS.md
 
 // The problems of src-tauri/src/problem_list.rs in Japanese and Chinese, by number: where, what happened, what to try.
-// English comes from there. The report stays in English, so that whoever helps can read it.
-export type Words = [place: string, what: string, fix: string];
+// The other languages are in src/lang; English comes from there. The report stays in English, so that whoever helps can read it.
+import type { Lang, Words } from './i18n';
+import { PROBLEMS as DE } from './lang/de.ts';
+import { PROBLEMS as ES } from './lang/es.ts';
+import { PROBLEMS as RU } from './lang/ru.ts';
+import { PROBLEMS as KO } from './lang/ko.ts';
+
 export const PROBLEMS: Record<number, { ja: Words; zh: Words }> = {
   1: {
     ja: ['Tenki の内部', '起こるはずのない問題が発生しました。', '何度も起こる場合は、下のレポートをコピーして、Tenki のことを相談している相手に送ってください。'],
@@ -62,19 +67,24 @@ export const PROBLEMS: Record<number, { ja: Words; zh: Words }> = {
     zh: ['绘制天空', '显卡无法绘制，因此背景保持纯色。', '请更新显卡驱动，或在设置中关闭背景。'],
   },
   40: {
-    ja: ['更新の確認', 'GitHub に接続できなかったか、その応答を読み取れませんでした。', 'インターネット接続を確認して、しばらくしてからもう一度お試しください。'],
+    ja: ['アップデートの確認', 'GitHub に接続できなかったか、その応答を読み取れませんでした。', 'インターネット接続を確認して、しばらくしてからもう一度お試しください。'],
     zh: ['检查更新', '无法连接 GitHub，或无法读取它的回应。', '请检查网络连接，稍后再试。'],
   },
   41: {
-    ja: ['更新のダウンロード', 'ダウンロードが止まったか、保存できませんでした。', 'もう一度お試しください。何度も起こる場合は、リリースページから Tenki をダウンロードしてください。'],
+    ja: ['アップデートのダウンロード', 'ダウンロードが止まったか、保存できませんでした。', 'もう一度お試しください。何度も起こる場合は、リリースページから Tenki をダウンロードしてください。'],
     zh: ['下载更新', '下载中断，或无法保存。', '请再试一次。如果反复出现，请从发布页面下载 Tenki。'],
   },
   42: {
-    ja: ['更新の確認', 'ダウンロードしたセットアップがチェックサムまたは生活 Suite の署名と一致しなかったため、実行しませんでした。', 'もう一度お試しください。何度も起こる場合は、Tenki のことを相談している相手に伝えてください。'],
+    ja: ['アップデートの検証', 'ダウンロードしたセットアップがチェックサムまたは生活 Suite の署名と一致しなかったため、実行しませんでした。', 'もう一度お試しください。何度も起こる場合は、Tenki のことを相談している相手に伝えてください。'],
     zh: ['核对更新', '下载的安装程序与校验值或生活 Suite 的签名不符，因此没有运行。', '请再试一次。如果反复出现，请告诉帮你处理 Tenki 的人。'],
   },
   43: {
-    ja: ['更新の開始', 'ダウンロードしたセットアップを起動できませんでした。', 'ウイルス対策ソフトが止めたのかもしれません。代わりにリリースページから Tenki をダウンロードしてください。'],
+    ja: ['アップデートの開始', 'ダウンロードしたセットアップを起動できませんでした。', 'ウイルス対策ソフトが止めたのかもしれません。代わりにリリースページから Tenki をダウンロードしてください。'],
     zh: ['开始更新', '无法启动下载的安装程序。', '可能是杀毒软件阻止了它。请改从发布页面下载 Tenki。'],
   },
 };
+
+const MORE = { de: DE, es: ES, ru: RU, ko: KO };
+/** What a problem is called in the chosen language; nothing in English, or for a number this version doesn't know. */
+export const problemWords = (l: Lang, code: number): Words | undefined =>
+  (l === 'en' ? undefined : l === 'ja' || l === 'zh' ? PROBLEMS[code]?.[l] : MORE[l][code]);

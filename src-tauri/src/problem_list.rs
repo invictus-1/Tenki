@@ -2,8 +2,8 @@
 // Copyright (c) 2026 invictus-1. Additional terms under section 7: see ADDITIONAL-TERMS.md
 
 //! What can go wrong in Tenki: a number that never changes, where it was, what happened, what to try.
-//! These words are all the problem log ever says (see `problems.rs`). The window shows them in Japanese
-//! and Chinese too, from `src/problem-words.ts`; a test there compares the numbers.
+//! These words are all the problem log ever says (see `problems.rs`). The window shows them in the
+//! other languages too, from `src/problem-words.ts` and `src/lang`; a test there compares the numbers.
 //!
 //! Left out on purpose: a failed search for a place and a position that wasn't given. The window says
 //! so at once, and an entry would only tell when someone looked for a place.
@@ -12,7 +12,7 @@ pub const APP: &str = "Tenki";
 
 /// The app's own source files, the only names an entry may give as its place. A test compares them
 /// with the folders in `SOURCES`.
-pub const FILES: &[&str] = &["lib.rs", "main.rs", "problem_list.rs", "problems.rs", "problems_test.rs", "trouble.rs", "update.rs"];
+pub const FILES: &[&str] = &["lib.rs", "main.rs", "problem_list.rs", "problems.rs", "problems_test.rs", "trouble.rs", "update.rs", "words.rs"];
 #[cfg(test)]
 pub const SOURCES: &[&str] = &["src"];
 

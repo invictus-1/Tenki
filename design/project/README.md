@@ -1,4 +1,4 @@
-Tenki (天気) is a weather app for Windows and Android that blends several forecast models from Open-Meteo into one answer and says how sure it is. It speaks English, Japanese and Chinese. This is how to build its screens.
+Tenki (天気) is a weather app for Windows and Android that blends several forecast models from Open-Meteo into one answer and says how sure it is. It speaks English, German, Spanish, Russian, Chinese, Japanese and Korean. This is how to build its screens.
 
 ## Principles
 
@@ -14,7 +14,7 @@ Tenki (天気) is a weather app for Windows and Android that blends several fore
 - Sentence case everywhere. No exclamation marks, no emoji; conditions are drawn by `ConditionScene`.
 - Lead with the value, then the label: "64% humidity", "12 km/h NE".
 - Never address the user as "you" in forecasts. Settings may ("Choose a theme").
-- Every string exists in all three languages. Keep them the same length class; if English fits on one line, check Japanese and Chinese do too.
+- Every string exists in all seven languages (`src/i18n.ts`, `src/lang`). German and Russian are up to 40% longer: if English fits on one line, check that they do too.
 
 | | English | 日本語 | 中文 |
 |---|---|---|---|
@@ -72,7 +72,7 @@ The three `-night` entries in the tokens are the colours those light places take
 ## Type
 
 - **Saira** (`display`) for temperatures, place names and titles. **IBM Plex Sans** (`sans`) for text. **IBM Plex Mono** (`mono`) for aligned numbers and upper-case tags.
-- **DotGothic16** and **Shippori Mincho** replace `display` in the pixel place and in the three paper ones. Ship only the Latin subsets. Japanese and Chinese come from system fonts through `sans-ja` and `sans-zh`; set `lang="ja"` or `lang="zh-Hans"` on the root and the stylesheet swaps the stack, so Han characters get the right regional shapes.
+- **DotGothic16** and **Shippori Mincho** replace `display` in the pixel place and in the three paper ones. Ship only the Latin subsets. IBM Plex also ships its Cyrillic subset. Japanese, Chinese and Korean come from system fonts through `sans-ja`, `sans-zh` and `sans-ko`; set `lang="ja"`, `lang="zh-Hans"` or `lang="ko"` on the root and the stylesheet swaps the stack, so Han characters get the right regional shapes.
 - `temp-hero` appears once per screen. Use `temp-lg` for tile values, `title` for the place name, `heading` for the condition line.
 - Set anything that lines up in a column in `data`. `data-sm` is for upper-case Latin tags (model names, axis ticks); never set CJK in it.
 - Nothing smaller than `caption` (12px) for Japanese or Chinese.

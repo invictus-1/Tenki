@@ -11,7 +11,7 @@
       var s = JSON.parse(localStorage.getItem('tenki.settings') || '{}');
       var look = localStorage.getItem('tenki.look') || s.theme; // a light place's night colours, if it was night last time
       if (look) document.documentElement.setAttribute('data-theme', look);
-      if (s.lang) document.documentElement.lang = s.lang === 'zh' ? 'zh-Hans' : s.lang;
+      if (s.lang && s.lang !== 'auto') document.documentElement.lang = s.lang === 'zh' ? 'zh-Hans' : s.lang;
     } catch (e) {}
   </script>
 </head>

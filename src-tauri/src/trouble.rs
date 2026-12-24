@@ -230,7 +230,7 @@ pub(crate) mod windows {
         }
         if !quiet {
             let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-            let text = wide("Close this window and open Tenki normally, without Run as administrator. This also applies to setup and removal.");
+            let text = wide(crate::words::say(&crate::words::APP_AS_ADMIN));
             unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), wide("Tenki").as_ptr(), 0x40) };
         }
         true
