@@ -129,7 +129,7 @@ export const WORDS: Record<Key, Text> = {
   attribution: 'Wetterdaten von Open-Meteo.com',
   background: 'Hintergrund',
   'sky.on': 'Bewegt',
-  'sky.still': 'Still',
+  'sky.still': 'Unbewegt',
   'sky.off': 'Aus',
   autostart: 'Mit Windows starten',
   updates: 'Updates',
