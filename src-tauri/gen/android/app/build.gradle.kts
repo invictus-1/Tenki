@@ -27,7 +27,8 @@ android {
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "app.tenki.weather"
-        minSdk = 24
+        // On Android 7 Tenki closed at the start: Jackson, which Tauri uses, needs a class that came with Android 8.
+        minSdk = 26
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")

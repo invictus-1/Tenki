@@ -40,7 +40,7 @@ Each has its own scenery, colours and small moving things: a lighthouse beam, a 
 
 Run the setup. It installs for your account only, with no administrator. It isn't signed with a paid certificate, so Windows may warn the first time: choose **More info**, then **Run anyway**.
 
-Windows 10 or 11, 64-bit. **On an Android phone** (Android 7 or newer), download `Tenki-<version>.apk` from the same page and open it. Android asks once whether to allow installing apps from your browser.
+Windows 10 or 11, 64-bit. **On an Android phone** (Android 8 or newer), download `Tenki-<version>.apk` from the same page and open it. Android asks once whether to allow installing apps from your browser.
 
 <br clear="right">
 
