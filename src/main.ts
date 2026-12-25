@@ -449,9 +449,12 @@ function tiles(fc: Forecast, i: number, h: Hour, day: Day | undefined, live: boo
 function keepFocus(root: HTMLElement, draw: () => void): void {
   const f = document.activeElement as HTMLElement | null, had = f && f !== root && root.contains(f) ? f : null;
   draw();
-  if (!had || had.isConnected) return;
+  if (!had || had.isConnected || root.contains(document.activeElement)) return; // `draw` may have a better place for it
   const sel = had.id ? `#${CSS.escape(had.id)}` : ['act', 'id', 'key', 'val'].filter((k) => had.dataset[k] !== undefined).map((k) => `[data-${k}="${CSS.escape(had.dataset[k]!)}"]`).join('');
-  if (sel) root.querySelector<HTMLElement>(sel)?.focus({ preventScroll: true });
+  // The first that can have it: what lies behind an open sheet closes it too, but takes no keyboard.
+  const same = sel ? [...root.querySelectorAll<HTMLElement>(sel)].find((x) => x.tabIndex >= 0 && !x.matches(':disabled')) : undefined;
+  // Gone with what it did (a place taken away, an emptied list): the keyboard stays in the open sheet.
+  (same ?? root.querySelector<HTMLElement>('.sheet .icon-btn'))?.focus({ preventScroll: true });
 }
 
 function renderBar(): void { keepFocus($('bar'), drawBar); }
@@ -753,8 +756,8 @@ function drawSheet(): void {
   if (sheet === 'places') {
     body = `${head(t('places'))}
       <button class="tk-btn" data-act="locate">${I.locate}${t('useLocation')}</button>
-      <div class="tk-search"><label class="tk-input">${I.search}<input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="${t('search')}" aria-label="${t('search')}"></label><ul id="results" class="tk-results" role="listbox" hidden></ul></div>
-      <p id="sheet-msg" class="caption tk-muted"></p>
+      <div class="tk-search"><label class="tk-input">${I.search}<input id="q" type="search" role="combobox" aria-autocomplete="list" aria-controls="results" aria-expanded="false" autocomplete="off" spellcheck="false" placeholder="${t('search')}" aria-label="${t('search')}"></label><ul id="results" class="tk-results" role="listbox" aria-label="${t('places')}" hidden></ul></div>
+      <p id="sheet-msg" class="caption tk-muted" role="status"></p>
       <ul class="saved">${placeRows(true)}</ul>`;
   } else if (sheet === 'problems') {
     body = `${head(t('problems'))}${problemSheet()}`;
@@ -790,7 +793,11 @@ function renderResults(msg = ''): void {
   const list = document.getElementById('results');
   if (!list) return;
   list.hidden = !results.length;
-  list.innerHTML = results.map((r, n) => `<li role="option" data-act="add" data-id="${n}" aria-selected="${n === chosen}"><span>${esc(r.name)}</span><span class="caption tk-muted">${esc(r.region)}</span></li>`).join('');
+  list.innerHTML = results.map((r, n) => `<li role="option" id="result-${n}" data-act="add" data-id="${n}" aria-selected="${n === chosen}"><span>${esc(r.name)}</span><span class="caption tk-muted">${esc(r.region)}</span></li>`).join('');
+  // The keyboard stays in the field, so the field says which one the arrow keys are at.
+  const q = document.getElementById('q');
+  q?.setAttribute('aria-expanded', String(!!results.length));
+  if (results.length) q?.setAttribute('aria-activedescendant', `result-${chosen}`); else q?.removeAttribute('aria-activedescendant');
   const m = document.getElementById('sheet-msg');
   if (m) m.textContent = msg;
 }
