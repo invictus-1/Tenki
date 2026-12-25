@@ -1,15 +1,19 @@
 package app.tenki.weather
 
+import android.graphics.Color
 import android.os.Bundle
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 
 class MainActivity : TauriActivity() {
   private var updater: Updater? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    enableEdgeToEdge()
+    // Tenki is always dark: a light clock and light buttons, also on a phone in light mode.
+    val dark = SystemBarStyle.dark(Color.TRANSPARENT)
+    enableEdgeToEdge(dark, dark)
     super.onCreate(savedInstanceState)
   }
 

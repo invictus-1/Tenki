@@ -22,7 +22,7 @@ button:disabled { opacity: .45; cursor: default; }
 #app { position: fixed; inset: 0; display: flex; flex-direction: column; height: 100%; }
 
 /* The bar is also the window's title bar */
-#bar { flex: none; display: flex; align-items: center; gap: var(--space-1); height: calc(48px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) 0 0 var(--space-4); color: var(--on); --ink-muted: var(--on-muted); }
+#bar { flex: none; display: flex; align-items: center; gap: var(--space-1); height: calc(48px + var(--safe-top)); padding: var(--safe-top) 0 0 var(--space-4); color: var(--on); --ink-muted: var(--on-muted); }
 html:not(.desktop) #bar { padding-right: var(--space-3); }
 .brand { display: flex; align-items: center; gap: var(--space-2); margin-right: var(--space-3); font: 600 17px/24px var(--font-display); text-shadow: var(--halo); }
 .brand > * { pointer-events: none; }
@@ -222,7 +222,7 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
 /* Sheets */
 .sheet-back { position: fixed; inset: 0; background: var(--bg); opacity: .4; animation: sheet-fade 160ms ease-out; }
 [data-kind="settings"] .sheet-back { opacity: 0; } /* picking a place to look at: keep it clear */
-.sheet { position: fixed; top: 0; right: 0; bottom: 0; width: min(460px, 100%); display: grid; grid-auto-rows: max-content; align-content: start; gap: var(--space-4); padding: calc(env(safe-area-inset-top, 0px) + var(--space-4)) var(--space-4) calc(var(--space-8) + var(--safe-bottom)); overflow-y: auto; background: color-mix(in srgb, var(--bg) 86%, transparent); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); border-left: 1px solid var(--line); box-shadow: var(--sheet); animation: sheet-in 240ms ease-out; }
+.sheet { position: fixed; top: 0; right: 0; bottom: 0; width: min(460px, 100%); display: grid; grid-auto-rows: max-content; align-content: start; gap: var(--space-4); padding: calc(var(--safe-top) + var(--space-4)) var(--space-4) calc(var(--space-8) + var(--safe-bottom)); overflow-y: auto; background: color-mix(in srgb, var(--bg) 86%, transparent); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); border-left: 1px solid var(--line); box-shadow: var(--sheet); animation: sheet-in 240ms ease-out; }
 .sheet-head { display: flex; justify-content: space-between; align-items: center; }
 .setting { display: grid; gap: var(--space-2); justify-items: start; }
 /* Eight languages: three by three, the system's own over two places */
@@ -259,7 +259,7 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
 .preview-hour span { min-width: 5ch; text-align: right; }
 
 /* Pull to refresh, and the "leave?" prompt on Android */
-#pull { position: fixed; z-index: 5; top: calc(env(safe-area-inset-top, 0px) - 44px); left: 50%; display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--line-strong); border-radius: var(--radius-full); color: var(--ink-muted); opacity: 0; transform: translate(-50%, 0); transition: transform 240ms ease-out, opacity 240ms ease-out; pointer-events: none; }
+#pull { position: fixed; z-index: 5; top: calc(var(--safe-top) - 44px); left: 50%; display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--line-strong); border-radius: var(--radius-full); color: var(--ink-muted); opacity: 0; transform: translate(-50%, 0); transition: transform 240ms ease-out, opacity 240ms ease-out; pointer-events: none; }
 #pull.pulling { transition: none; }
 #pull.ready { color: var(--accent); border-color: var(--accent); }
 #pull svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -367,9 +367,10 @@ html:not(.desktop) #bar { padding-right: var(--space-3); }
 @keyframes wave { to { transform: translateX(40px); } }
 @keyframes pulse { from { transform: scale(.8); } to { transform: scale(1.45); } }
 
-/* Android draws the app under its navigation buttons and reports no inset for them, so reserve their height. */
-:root { --safe-bottom: env(safe-area-inset-bottom, 0px); }
-html.android { --safe-bottom: max(env(safe-area-inset-bottom, 0px), 48px); }
+/* Android draws the app under its navigation buttons and its clock. It reports no inset for the buttons,
+   and none for the clock on a phone without a camera hole, so reserve their height. */
+:root { --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px); }
+html.android { --safe-top: max(env(safe-area-inset-top, 0px), 24px); --safe-bottom: max(env(safe-area-inset-bottom, 0px), 48px); }
 /* Pale glass needs more body than dark glass. */
 :root:is([data-theme="daybreak"], [data-theme="sakura"], [data-theme="momiji"], [data-theme="sumi"]) .tk-card { background: color-mix(in srgb, var(--surface) 82%, transparent); }
 
