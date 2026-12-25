@@ -25,6 +25,7 @@ class MainActivity : TauriActivity() {
   // window.__tenkiBack() answers true when it dealt with the press; any other answer closes the app.
   // Registered after the default handler, so this one is asked first.
   override fun onWebViewCreate(webView: WebView) {
+    OldWebView.tell(this, webView)
     // "Check for updates" in Settings (Updater.kt): the page reaches it as window.TenkiPhone.
     updater = Updater(this, webView).also {
       it.testFeed = intent?.getStringExtra("tenki-update-feed")
